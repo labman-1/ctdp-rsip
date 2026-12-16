@@ -1,6 +1,6 @@
 // PWA 内嵌：manifest 与图标全部运行时生成（canvas 图标 → dataURL，
 // manifest → Blob URL），维持单文件产物约束。Hamon 验证过的方案。
-// service worker 注册失败时静默降级 —— localStorage 本身就是离线的，
+// service worker 注册失败时静默降级 —— IndexedDB 本身就是离线的，
 // SW 只优化"离线打开"体验，不是功能依赖。
 
 function makeIcon(size: number): string {

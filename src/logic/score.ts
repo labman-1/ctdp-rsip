@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────
 
 import type { AppState } from '../types';
-import { dayKey } from './day';
+import { dayKey, daysBetween } from './day';
 
 /** 0-10 分制锚点（2026-09-28 G1 修订：原 1/3/5 锚点按语义映射为 2/5/8）——评分刻度的唯一事实源 */
 export const SCORE_ANCHORS: Record<number, string> = {
@@ -54,10 +54,10 @@ export function todayScore(s: AppState, now = Date.now()): ScoreEntry | null {
 
 /** 最近 7 天（含今日）的均分——同日多次评分（修正）以该日最后一次为准（与 todayScore 同语义），无数据返回 null */
 export function averageLast7(s: AppState, now = Date.now()): number | null {
-  const cutoff = now - 7 * 24 * 3600 * 1000;
   const byDay = new Map<string, number>();
   for (const e of scoreHistory(s)) {
-    if (e.ts < cutoff) continue;
+    const age = daysBetween(e.ts, now);
+    if (age < 0 || age >= 7) continue;
     byDay.set(dayKey(e.ts), e.score); // 后写覆盖 → 每日取最新
   }
   if (byDay.size === 0) return null;

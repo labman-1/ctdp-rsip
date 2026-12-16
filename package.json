@@ -2,7 +2,7 @@
   "name": "ctdp-rsip",
   "description": "CTDP 链式时延协议 + RSIP 递归稳态迭代协议的自控实践工具（单文件 PWA）",
   "private": true,
-  "version": "0.3.4",
+  "version": "0.3.5",
   "type": "module",
   "license": "GPL-3.0-only",
   "scripts": {
@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
     "typescript": "^5.5.4",
     "vite": "^5.4.8",
     "vite-plugin-singlefile": "^2.0.2",

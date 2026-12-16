@@ -1,13 +1,41 @@
-// ─────────────────────────────────────────────────────────────
-// state.ts — 状态与持久化（手写层：架构宪法的执行者）
-// 程序模型 = 全局 struct S + 每次变更整体覆写 + 从状态重渲染
-// （对 C++ 思维：S 是全局对象，save() 相当于变更后 autosave 序列化）
-// ─────────────────────────────────────────────────────────────
-
+// 状态变更先在内存中组合，每次操作只通过 persist 写入一次。
 import type { AppState, ChainEvent, PolicyDef } from './types';
 
-// 带版本号的 key：schema 演进时换 key 重开新档，不做迁移
+// v0.3.4 及更早的本地数据只读。首次成功保存后，以 IndexedDB 为准。
 const STORAGE_KEY = 'ctdp_v1';
+const TABLE = 'snapshots';
+
+/** 同一个读写事务内完成读取、比对与写入。事务失败时不发布任何新状态。 */
+async function transaction(update?: (raw: string | null) => string | null): Promise<string | null> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open('ctdp-rsip', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(TABLE);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => resolve(open.result);
+  });
+  try {
+    return await new Promise<string | null>((resolve, reject) => {
+      const tx = db.transaction(TABLE, update ? 'readwrite' : 'readonly');
+      const store = tx.objectStore(TABLE);
+      const read = store.get(STORAGE_KEY);
+      let result: string | null;
+      read.onsuccess = () => {
+        try {
+          const raw = read.result ?? localStorage.getItem(STORAGE_KEY);
+          result = update ? update(raw) : raw;
+          if (update && result !== null) store.put(result, STORAGE_KEY);
+        } catch (err) {
+          tx.abort();
+          reject(err);
+        }
+      };
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
 
 let policySeq = 0;
 
@@ -24,11 +52,10 @@ export function addPolicy(s: AppState, def: Omit<PolicyDef, 'createdAt'>): AppSt
     ...s,
     policies: { ...s.policies, [id]: { ...def, createdAt: Date.now() } },
   };
-  save(next);
   return next;
 }
 
-/** 修正国策定义（改名/改要求/lv/装饰/追加修正条款）——定义在 state，直接改并落盘 */
+/** 修正国策定义（改名/改要求/lv/装饰/追加修正条款）——定义在 state，返回新状态 */
 export function updatePolicy(
   s: AppState,
   id: string,
@@ -39,7 +66,6 @@ export function updatePolicy(
     ...s,
     policies: { ...s.policies, [id]: { ...s.policies[id], ...patch } },
   };
-  save(next);
   return next;
 }
 
@@ -58,7 +84,6 @@ export function addChain(s: AppState, name: string): { state: AppState; id: stri
     ...s,
     chains: { ...s.chains, [id]: { name, createdAt: Date.now() } },
   });
-  save(next);
   return { state: next, id };
 }
 
@@ -73,7 +98,6 @@ export function updateChainName(s: AppState, id: string, name: string): AppState
     chains[bId] = { ...s.chains[bId], name: `${name} · 预约链` };
   }
   const next: AppState = { ...s, chains };
-  save(next);
   return next;
 }
 
@@ -102,61 +126,83 @@ function ensureDerivedChains(s: AppState): AppState {
   }
   return { ...s, chains: patched };
 }
-/** 防御式加载：损坏/缺失一律回退到默认档（与 Hamon 的 `|| 'null'` 兜底同理）。
- *  部署补丁（只补元信息，不动事件流）：早期存档注入 C2；为每条主链补齐预约链定义；
- *  v0.4 前存档补空的 policies 容器。 */
-export function load(): AppState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === null) return defaultState();
-    const parsed = JSON.parse(raw) as AppState;
-    if (parsed.version !== 1 || !Array.isArray(parsed.events) || typeof parsed.chains !== 'object') {
-      return defaultState();
-    }
-    if (typeof parsed.policies !== 'object' || parsed.policies === null) {
-      return ensureDerivedChains({ ...parsed, policies: {} });
-    }
-    return ensureDerivedChains(parsed);
-  } catch {
-    return defaultState();
-  }
+
+// 存档与导入共用旧版兼容逻辑，校验完成前不写入。
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** 每次变更全量覆写（localStorage 只有字符串，约 5MB 上限） */
-export function save(s: AppState): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+export function normalizeState(data: unknown): AppState | null {
+  if (!record(data) || data.version !== 1 || !record(data.chains) || !Array.isArray(data.events)) return null;
+  const policies = data.policies ?? {};
+  if (!record(policies) ||
+      !Object.values(data.chains).every(c => record(c) && typeof c.name === 'string') ||
+      !Object.values(policies).every(p => record(p) && typeof p.name === 'string' && typeof p.requirement === 'string') ||
+      !data.events.every(e => record(e) && typeof e.type === 'string' && Number.isFinite(e.ts))) return null;
+  return ensureDerivedChains({ ...data, policies } as unknown as AppState);
 }
 
-/** 唯一的写路径：批量追加事件 → 一次落盘（多事件提交原子化）→ 返回新状态 */
+// 保留读取时的原文，避免把尚未持久化的默认链、旧档补齐字段误判为外部修改。
+const snapshots = new WeakMap<AppState, string | null>();
+
+export async function load(): Promise<AppState> {
+  const raw = await transaction();
+  const state = raw === null ? defaultState() : normalizeState(JSON.parse(raw));
+  if (!state) throw new Error('存档格式无法识别');
+  snapshots.set(state, raw);
+  return state;
+}
+
 export function append(s: AppState, ...es: ChainEvent[]): AppState {
-  const next: AppState = { ...s, events: [...s.events, ...es] };
-  save(next);
-  return next;
+  return { ...s, events: [...s.events, ...es] };
+}
+
+/** 只合并独立链的新增事件。主链和对应预约链共用一个冲突范围。 */
+function mergeChainEvents(base: AppState, next: AppState, latest: AppState): AppState | null {
+  if (next.chains !== base.chains || next.policies !== base.policies ||
+      latest.events.length <= base.events.length ||
+      JSON.stringify(latest.events.slice(0, base.events.length)) !== JSON.stringify(base.events)) return null;
+  const added = next.events.slice(base.events.length);
+  const affected = new Set<string>();
+  for (const e of added) {
+    if (!e.chain) return null;
+    const id = e.chain.replace(/预约$/, '');
+    if (!latest.chains[id] || latest.chains[id].name !== base.chains[id]?.name) return null;
+    affected.add(id);
+  }
+  const competing = latest.events.slice(base.events.length);
+  if (!added.length || competing.some(e => e.chain && affected.has(e.chain.replace(/预约$/, '')))) return null;
+  return append(latest, ...added);
+}
+
+/** 冲突返回 null，由界面刷新并提示。 */
+export async function persist(base: AppState, next: AppState): Promise<AppState | null> {
+  if (!snapshots.has(base)) throw new Error('缺少原存档');
+  let result = next;
+  const serialized = await transaction(raw => {
+    if (raw !== snapshots.get(base)) {
+      const latest = raw && normalizeState(JSON.parse(raw));
+      const merged = latest && mergeChainEvents(base, next, latest);
+      if (!merged) return null;
+      result = merged;
+    }
+    return JSON.stringify(result);
+  });
+  if (serialized === null) return null;
+  snapshots.set(result, serialized);
+  return result;
 }
 
 // ── UI 偏好存储（所有 localStorage 访问收敛在本文件，main/ui 不直接摸存储）──
 const UI_KEY = 'ctdp_ui_chain';
 
 export function loadUiChain(fallback: string): string {
-  const v = localStorage.getItem(UI_KEY) ?? fallback;
-  return v.endsWith('预约') ? v.replace('预约', '') : v;
+  try {
+    const v = localStorage.getItem(UI_KEY) ?? fallback;
+    return v.replace(/预约$/, '');
+  } catch { return fallback; }
 }
 
 export function saveUiChain(id: string): void {
-  localStorage.setItem(UI_KEY, id);
-}
-
-/** 导入 = 整体替换（调用方负责二次确认；仅做结构校验） */
-export function replaceWith(data: unknown): AppState | null {
-  if (
-    typeof data === 'object' && data !== null &&
-    (data as AppState).version === 1 &&
-    Array.isArray((data as AppState).events) &&
-    typeof (data as AppState).chains === 'object'
-  ) {
-    const next = data as AppState;
-    save(next);
-    return next;
-  }
-  return null;
+  try { localStorage.setItem(UI_KEY, id); } catch { /* UI 偏好不影响存档 */ }
 }

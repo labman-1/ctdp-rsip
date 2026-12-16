@@ -80,7 +80,7 @@ export function canTrigger(s: AppState, chainId: string): boolean {
   return v !== null && v.activeSince === null;
 }
 
-/** 预约状态机：none → booked(15min) → due(宽限5min) → overdue(强制裁决) */
+/** 预约状态机：none → booked(10min) → due(宽限5min) → overdue(强制裁决) */
 export type BookingPhase = 'none' | 'booked' | 'due' | 'overdue';
 
 export interface BookingView {
@@ -113,7 +113,11 @@ export function bookingState(s: AppState, mainChainId: string, now = Date.now())
   }
   if (lastBooking === null || settled) return { phase: 'none', bookingTs: null, deadline: null };
   const deadline = lastBooking + BOOKING_WINDOW_MS;
-  if (now < deadline) return { phase: 'booked', bookingTs: lastBooking, deadline };
-  if (now < deadline + BOOKING_GRACE_MS) return { phase: 'due', bookingTs: lastBooking, deadline };
-  return { phase: 'overdue', bookingTs: lastBooking, deadline };
+  return { phase: phaseAt(deadline, now), bookingTs: lastBooking, deadline };
+}
+
+export function phaseAt(deadline: number | null, now: number): BookingPhase {
+  if (deadline === null) return 'none';
+  if (now < deadline) return 'booked';
+  return now < deadline + BOOKING_GRACE_MS ? 'due' : 'overdue';
 }

@@ -4,7 +4,7 @@
 // 依赖全部注入（不读全局），便于将来单独测试。
 // ─────────────────────────────────────────────────────────────
 
-import { bookingState, computeChain } from '../logic/chain';
+import { bookingState, computeChain, phaseAt } from '../logic/chain';
 import type { BookingPhase } from '../logic/chain';
 import type { AppState } from '../types';
 
@@ -12,7 +12,7 @@ export interface ClockDeps {
   getState(): AppState;
   getCurrentId(): string;
   rerender(): void;
-  notify(title: string, body: string): void;
+  notify(title: string, body: string, chainId: string): void;
 }
 
 const BASE_TITLE = typeof document !== 'undefined' ? document.title : 'CTDP·RSIP';
@@ -32,35 +32,65 @@ export function titleFor(phase: BookingPhase, burstActive: boolean, flashOn: boo
   return BASE_TITLE;
 }
 
-export function startClock(deps: ClockDeps): void {
-  let lastPhase = bookingState(deps.getState(), deps.getCurrentId()).phase;
-  let flashOn = false;
-  let burstUntil = 0; // 仅当页面在场观察到 due 跃迁时置位；加载进 in-due 为 0（不突发）
+// 只有状态对象变化时才重新扫描事件，平时每秒只比较各主链的截止时间。
+function deadlines(s: AppState): Map<string, number | null> {
+  const result = new Map<string, number | null>();
+  for (const id of Object.keys(s.chains)) {
+    if (!id.endsWith('预约')) result.set(id, bookingState(s, id).deadline);
+  }
+  return result;
+}
 
-  setInterval(() => {
-    const view = bookingState(deps.getState(), deps.getCurrentId());
-    if (view.phase !== lastPhase) {
-      lastPhase = view.phase;
-      burstUntil = view.phase === 'due' ? Date.now() + BURST_MS : 0;
-      // 跃迁当拍立即设标题（报警零延迟，不等下一秒）
-      document.title = titleFor(view.phase, Date.now() < burstUntil, true);
-      if (view.phase === 'due') {
-        deps.notify('预约到期', '宽限 5 分钟内立即触发 — CTDP·RSIP');
-      } else if (view.phase === 'overdue') {
-        deps.notify('预约失约', '打开页面完成下必为例裁决');
+export function startClock(deps: ClockDeps): () => void {
+  let state = deps.getState();
+  let times = deadlines(state);
+  const phases = new Map<string, BookingPhase>();
+  const bursts = new Map<string, number>();
+  for (const [id, end] of times) phases.set(id, phaseAt(end, Date.now()));
+
+  const timer = setInterval(() => {
+    const now = Date.now();
+    const current = deps.getCurrentId();
+    const next = deps.getState();
+    if (next !== state) {
+      state = next;
+      times = deadlines(state);
+      for (const id of phases.keys()) {
+        if (!times.has(id)) { phases.delete(id); bursts.delete(id); }
       }
-      deps.rerender();
-      return;
     }
-    // 标题：due/overdue 期间按状态机幂等设置（突发期闪、其后静态；加载进 overdue 直接静态）
-    if (view.phase === 'due' || view.phase === 'overdue') {
-      flashOn = !flashOn;
-      document.title = titleFor(view.phase, Date.now() < burstUntil, flashOn);
+
+    let warning: string | undefined;
+    let redraw = false;
+    for (const [id, end] of times) {
+      const phase = phaseAt(end, now);
+      if (phase !== phases.get(id)) {
+        phases.set(id, phase);
+        redraw = true;
+        bursts.delete(id);
+        if (phase === 'due') {
+          bursts.set(id, now);
+          deps.notify('预约到期 · ' + state.chains[id].name, '宽限 5 分钟内立即触发', id);
+        } else if (phase === 'overdue') {
+          deps.notify('预约失约 · ' + state.chains[id].name, '打开页面完成下必为例裁决', id);
+        }
+      }
+      // 宽限中仍可兑现，优先于已失约。同一阶段优先截止时间更早的链。
+      if (phase !== 'due' && phase !== 'overdue') continue;
+      if (!warning || (phase === 'due' && phases.get(warning) === 'overdue') ||
+          (phase === phases.get(warning) && end! < times.get(warning)!)) warning = id;
     }
+    const age = warning ? now - (bursts.get(warning) ?? -Infinity) : Infinity;
+    const title = titleFor(warning ? phases.get(warning)! : 'none', age < BURST_MS, Math.floor(age / 1000) % 2 === 0);
+    const label = warning && warning !== current && title !== BASE_TITLE ? title + ' · ' + state.chains[warning].name : title;
+    if (document.title !== label) document.title = label;
+    if (redraw) deps.rerender();
+
+    const deadline = times.get(current) ?? null;
     // 预约倒计时文本（局部更新）
     const el = document.getElementById('countdown');
-    if (el && view.deadline !== null) {
-      const remain = Math.max(0, Math.ceil((view.deadline - Date.now()) / 1000));
+    if (el && deadline !== null) {
+      const remain = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       const m = Math.floor(remain / 60);
       const sec = String(remain % 60).padStart(2, '0');
       el.textContent = `${m}:${sec}`;
@@ -74,4 +104,5 @@ export function startClock(deps: ClockDeps): void {
       }
     }
   }, 1000);
+  return () => clearInterval(timer);
 }

@@ -1,7 +1,7 @@
 // 入口（组合根）：加载状态 → 绑定事件 → 全量渲染 → 启动驱动器与 PWA。
-// commit() 是唯一的状态变更路径（append 事件 → 落盘 → 重渲染）。
+// 每次操作统一经 saveChange 保存成功后重渲染。
 
-import { load, append, replaceWith, loadUiChain, saveUiChain, addPolicy, updatePolicy, addChain, updateChainName } from './state';
+import { load, append, normalizeState, persist, loadUiChain, saveUiChain, addPolicy, updatePolicy, addChain, updateChainName } from './state';
 import { bookingState } from './logic/chain';
 import { policyView, canJoin, canFreeze, canUnfreeze, baseRequirement } from './logic/policy';
 import { canBackfillYesterday, backfillTs, todayScore } from './logic/score';
@@ -9,7 +9,7 @@ import { dayKey } from './logic/day';
 import { render } from './ui/render';
 import { renderPolicy } from './ui/renderPolicy';
 import { openVerdictDialog, openScoreDialog, openScoreLogDialog, openImportConfirm, openNewChainDialog, openRenameChainDialog } from './ui/dialogs';
-import { toggle as toggleChainDrop } from './ui/chainDrop';
+import { toggle as toggleChainDrop, close as closeChainDrop } from './ui/chainDrop';
 import {
   openNewPolicyDialog, openSettleDialog, openJoinDialog,
   openCollapseConfirm, openPolicyDetail, openUpgradeDialog, openAmendDialog, openEditPolicyDialog,
@@ -17,18 +17,68 @@ import {
 } from './ui/policyDialogs';
 import { startClock } from './ui/clock';
 import { setupPwa } from './pwa';
-import type { ChainEvent } from './types';
+import type { AppState, ChainEvent } from './types';
 import './style.css';
 
 const root = document.getElementById('app') as HTMLElement;
-let S = load();
+let S: AppState;
+const changes = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ctdp-rsip') : null;
 let currentId = loadUiChain('C1');
-if (!S.chains[currentId]) currentId = Object.keys(S.chains)[0] ?? 'C1';
 let tab: 'chain' | 'policy' = 'chain';
 
-function commit(e: ChainEvent): void {
-  S = append(S, e);
+function selectValidChain(): void {
+  if (!S.chains[currentId]) currentId = Object.keys(S.chains).find(id => !id.endsWith('预约')) ?? 'C1';
+}
+// 编辑时不替换弹窗的底稿，关闭后再读取。写入期间到达的旧读取结果直接丢弃。
+let revision = 0;
+async function refreshStorage(): Promise<void> {
+  const dialog = document.querySelector('dialog[open]');
+  if (dialog) {
+    dialog.addEventListener('close', refreshStorage, { once: true });
+    return;
+  }
+  const request = ++revision;
+  try {
+    const latest = await load();
+    if (request !== revision) return;
+    if (document.querySelector('dialog[open]')) return refreshStorage();
+    closeChainDrop();
+    S = latest;
+    selectValidChain();
+    rerender();
+  } catch {
+    alert('读取存档失败，已保留原数据。请检查浏览器存储权限后刷新。');
+  }
+}
+
+async function saveChange(next: AppState, selectId?: string): Promise<boolean> {
+  revision++;
+  let saved;
+  try {
+    saved = await persist(S, next);
+  } catch {
+    alert('保存失败，未写入本次操作。请检查浏览器存储空间和原存档。');
+    return false;
+  }
+  if (!saved) {
+    await refreshStorage();
+    alert('另一页面已修改存档。已加载最新记录，本次操作未保存，请核对后重试。');
+    return false;
+  }
+  revision++;
+  S = saved;
+  changes?.postMessage('saved');
+  if (selectId) {
+    currentId = selectId;
+    saveUiChain(currentId);
+  }
+  selectValidChain();
   rerender();
+  return true;
+}
+
+function commit(...events: ChainEvent[]): Promise<boolean> {
+  return saveChange(append(S, ...events));
 }
 
 function rerender(): void {
@@ -36,10 +86,10 @@ function rerender(): void {
   else render(root, S, handlers, currentId);
 }
 
-function notify(title: string, body: string): void {
+function notify(title: string, body: string, chainId: string): void {
   try {
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      new Notification(title, { body, tag: 'ctdp-booking' });
+      new Notification(title, { body, tag: 'ctdp-booking-' + chainId });
     }
   } catch { /* 无授权或环境不支持时静默 */ }
 }
@@ -67,12 +117,8 @@ function importJson(): void {
       const data = JSON.parse(await file.text());
       if (!Array.isArray(data?.events)) { alert('文件结构不符'); return; }
       if (await openImportConfirm(data.events.length)) {
-        const next = replaceWith(data);
-        if (next) {
-          S = next;
-          if (!S.chains[currentId]) currentId = Object.keys(S.chains)[0] ?? 'C1';
-          rerender();
-        }
+        const next = normalizeState(data);
+        if (next) await saveChange(next);
         else alert('数据校验失败，未替换');
       }
     } catch {
@@ -99,10 +145,7 @@ const handlers = {
     const name = await openNewChainDialog();
     if (!name) return;
     const r = addChain(S, name);
-    S = r.state;
-    currentId = r.id; // 建完即切换到新链
-    saveUiChain(currentId);
-    rerender();
+    await saveChange(r.state, r.id);
   },
   onRenameChain: async () => {
     // 改的是当前链（页面即上下文）；改名走 state 层，事件流零影响；预约链名联动见 updateChainName
@@ -110,20 +153,19 @@ const handlers = {
     if (!cur) return;
     const name = await openRenameChainDialog(cur.name);
     if (name && name !== cur.name) {
-      S = updateChainName(S, currentId, name);
-      rerender();
+      await saveChange(updateChainName(S, currentId, name));
     }
   },
   onTrigger: () => {
     // 预约兑现：窗口内触发主链时，同批提交预约链的 done（原子化双事件）
-    const booking = bookingState(S, currentId);
+    const ts = Date.now();
+    const booking = bookingState(S, currentId, ts);
+    if (booking.phase === 'overdue') { rerender(); return; }
     if (booking.phase === 'booked' || booking.phase === 'due') {
-      S = append(
-        S,
-        { ts: Date.now(), type: 'trigger', chain: currentId },
-        { ts: Date.now(), type: 'done', chain: currentId + '预约' },
+      void commit(
+        { ts, type: 'trigger', chain: currentId },
+        { ts, type: 'done', chain: currentId + '预约' },
       );
-      rerender();
     } else {
       commit({ ts: Date.now(), type: 'trigger', chain: currentId });
     }
@@ -157,13 +199,13 @@ const handlers = {
     // 赢麻了（G6）内嵌评分弹窗：存在该国策才显示喜报区；定级即自动记执行（supplyBy:'score' 首次落地）
     const winId = Object.keys(S.policies).find((id) => S.policies[id].name.includes('赢麻了'));
     const e = await openScoreDialog({ canBackfill: canBackfillYesterday(S), showWin: winId !== undefined });
-    if (e) commit(e);
     if (!e) return;
+    const batch: ChainEvent[] = [e];
     if (e.winTier && winId) {
       const ts = e.backfill ? e.ts : Date.now();
       const k = dayKey(ts);
       const done = S.events.some((x) => x.type === 'policy_done' && x.policyId === winId && dayKey(x.ts) === k);
-      if (!done) commit({ ts, type: 'policy_done', policyId: winId });
+      if (!done) batch.push({ ts, type: 'policy_done', policyId: winId });
     }
     if (e.backfill) {
       // 补录路径：同步补记评分国策的昨日结算（按名匹配"评分/回响"的唯一非被动国策才询问，不做静默猜测；
@@ -172,13 +214,15 @@ const handlers = {
         d.kind !== 'passive' && (d.name.includes('评分') || d.name.includes('回响')));
       if (target.length === 1) {
         const yk = dayKey(e.ts);
-        const already = S.events.some((x) => x.type === 'policy_done' && x.policyId === target[0][0] && dayKey(x.ts) === yk);
+        const already = [...S.events, ...batch].some((x) => x.type === 'policy_done' && x.policyId === target[0][0] && dayKey(x.ts) === yk);
         if (!already && confirm('一并补记昨晚的「睡前评分」国策结算（时间记为昨晚）？')) {
-          commit({ ts: e.ts, type: 'policy_done', policyId: target[0][0] });
+          batch.push({ ts: e.ts, type: 'policy_done', policyId: target[0][0] });
         }
       }
+      await commit(...batch);
       return; // 现在是早上，今日结算软引导不适用
     }
+    if (!await commit(...batch)) return;
     // 评分后的软引导：国策结算了吗（两个睡前仪式合一；passive 免结算，不数）
     if (Object.keys(S.policies).length > 0) {
       const v = policyView(S);
@@ -202,7 +246,7 @@ const policyHandlers = {
   onSwitchTab: (t: 'chain' | 'policy') => { tab = t; rerender(); },
   onNewPolicy: async () => {
     const def = await openNewPolicyDialog();
-    if (def) { S = addPolicy(S, def); rerender(); }
+    if (def) await saveChange(addPolicy(S, def));
   },
   onSettle: async () => {
     const r = await openSettleDialog(S);
@@ -219,10 +263,7 @@ const policyHandlers = {
       ...news.map((id) => ({ ts: Date.now(), type: 'policy_done' as const, policyId: id })),
       ...r.yesterday.map((id) => ({ ts: backfillTs(Date.now()), type: 'policy_done' as const, policyId: id })),
     ];
-    if (evs.length > 0) {
-      S = append(S, ...evs);
-      rerender();
-    }
+    if (evs.length > 0) await commit(...evs);
   },
   onJoin: async (id: string) => {
     if (!id) return;
@@ -233,13 +274,12 @@ const policyHandlers = {
     const parent = await openJoinDialog(S, v, id);
     if (parent === undefined) return; // 取消
     const isRevive = v.nodes[id]?.onTreeSince != null; // 曾上过树 → 复活（末梢原则同适用）
-    S = append(S, {
+    await commit({
       ts: Date.now(),
       type: isRevive ? 'policy_revive' : 'policy_join',
       policyId: id,
       parent,
     });
-    rerender();
   },
   onCollapse: async (id: string) => {
     if (!id) return;
@@ -249,24 +289,22 @@ const policyHandlers = {
     const def = S.policies[id];
     if (!def) return;
     // v1.11 清级：定义恢复 lv.1 文本（有事件记录才自动恢复；无记录提示手动——宁可手动，不可错还原）
-    const clearLevel = (): void => {
-      const base = baseRequirement(S, id);
-      S = append(S, {
+    let next = S;
+    const base = baseRequirement(S, id);
+    if (def.level > 1) {
+      next = append(next, {
         ts: Date.now(), type: 'policy_upgrade', policyId: id, newLevel: 1,
         note: r.kind === 'fail' ? 'v1.11 失败清级回原始版' : 'v1.11 主动熄灭清级',
-        requirement: base ?? undefined, prevReq: S.policies[id]?.requirement,
+        requirement: base ?? undefined, prevReq: def.requirement,
       });
-      S = base ? updatePolicy(S, id, { level: 1, requirement: base })
-               : updatePolicy(S, id, { level: 1 });
-      if (!base) alert('该国策的 lv.1 文本无事件记录（存量数据），等级已清回 lv.1，请在编辑定义中手动调整要求文本。');
-    };
-    if (r.kind === 'fail' && def.level > 1) {
-      clearLevel(); // v1.11：失败确定性清级 · 留在树上
-    } else {
-      if (def.level > 1) clearLevel(); // 结构性下树（或原始版失败前的清级）+ 熄灭
-      S = append(S, { ts: Date.now(), type: 'policy_fail', policyId: id });
+      next = updatePolicy(next, id, { level: 1, requirement: base ?? def.requirement });
     }
-    rerender();
+    if (r.kind !== 'fail' || def.level <= 1) {
+      next = append(next, { ts: Date.now(), type: 'policy_fail', policyId: id });
+    }
+    if (await saveChange(next) && def.level > 1 && !base) {
+      alert('该国策的 lv.1 文本无事件记录（存量数据），等级已清回 lv.1，请在编辑定义中手动调整要求文本。');
+    }
   },
   onFreeze: async () => {
     const v = policyView(S);
@@ -275,10 +313,9 @@ const policyHandlers = {
     const r = await openFreezeDialog(S, v);
     if (!r) return;
     const ts = Date.now();
-    S = append(S, ...r.ids.map((pid) => ({
+    await commit(...r.ids.map((pid) => ({
       ts, type: 'policy_freeze' as const, policyId: pid, note: r.reason, expectedUntil: r.expectedUntil,
     })));
-    rerender();
   },
   onUnfreeze: async (id: string) => {
     const v = policyView(S);
@@ -293,7 +330,7 @@ const policyHandlers = {
     const action = await openPolicyDetail(S, id);
     if (action === 'edit') {
       const patch = await openEditPolicyDialog(S, id);
-      if (patch) { S = updatePolicy(S, id, patch); rerender(); }
+      if (patch) await saveChange(updatePolicy(S, id, patch));
     } else if (action === 'join') {
       void policyHandlers.onJoin(id);
     } else if (action === 'collapse') {
@@ -304,30 +341,42 @@ const policyHandlers = {
       const up = await openUpgradeDialog(def.level, def.requirement);
       if (up) {
         // 双快照入事件（等级→条款台账）；定义与等级原子更新
-        S = append(S, {
+        const next = append(S, {
           ts: Date.now(), type: 'policy_upgrade', policyId: id,
           newLevel: def.level + 1, note: up.note, requirement: up.requirement, prevReq: def.requirement,
         });
-        S = updatePolicy(S, id, { level: def.level + 1, requirement: up.requirement });
-        rerender();
+        await saveChange(updatePolicy(next, id, { level: def.level + 1, requirement: up.requirement }));
       }
     } else if (action === 'amend') {
       const text = await openAmendDialog();
       if (text) {
         const def = S.policies[id];
         const amendments = [...(def.amendments ?? []), { text, date: Date.now() }];
-        S = updatePolicy(S, id, { amendments });
-        rerender();
+        await saveChange(updatePolicy(S, id, { amendments }));
       }
     }
   },
 };
 
-rerender();
-setupPwa();
-startClock({
-  getState: () => S,
-  getCurrentId: () => currentId,
-  rerender,
-  notify,
-});
+async function start(): Promise<void> {
+  let pending = false;
+  changes?.addEventListener('message', () => {
+    if (S) void refreshStorage();
+    else pending = true;
+  });
+  await refreshStorage();
+  if (!S) {
+    root.textContent = '无法加载存档。请保留浏览器数据，检查存储权限后刷新重试。';
+    return;
+  }
+  if (pending) await refreshStorage();
+  setupPwa();
+  startClock({
+    getState: () => S,
+    getCurrentId: () => currentId,
+    rerender,
+    notify,
+  });
+}
+
+void start();

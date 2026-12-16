@@ -250,6 +250,20 @@ describe('unitLabel 凭证计量单位（单位属于国策定义，渲染零特
 });
 
 describe('封舱/启封（水密隔舱系统化）', () => {
+  it('父节点熄灭时，舱内被动子节点保留封舱前天数，复活后从新段累计', () => {
+    const day = (d: number) => new Date(2026, 11, d, 9).getTime();
+    const events = [
+      ev('policy_join', 'P1', { ts: day(1) }),
+      ev('policy_join', 'P2', { ts: day(2), parent: 'P1' }),
+      ev('policy_freeze', 'P2', { ts: day(5) }),
+      ev('policy_fail', 'P1', { ts: day(7) }),
+    ];
+    const fallen = policyView(state(events), day(7));
+    expect(fallen.nodes.P2).toMatchObject({ alive: false, frozenSince: null, daysTotal: 3 });
+    events.push(ev('policy_revive', 'P2', { ts: day(8) }));
+    expect(policyView(state(events), day(8)).nodes.P2.daysTotal).toBe(4);
+  });
+
   const d = (day: number, h = 10) => new Date(2026, 9, day, h).getTime();
   const mk = (kind: 'passive' | 'semi', events: ChainEvent[]): AppState => ({
     version: 1,

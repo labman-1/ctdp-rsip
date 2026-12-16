@@ -26,6 +26,20 @@ describe('legacyTo10 锚点语义映射（旧 5 分制 → 新 10 分制）', ()
 });
 
 describe('score 派生（0-10 分制视图）', () => {
+  it('最近七天不纳入第八个日期，即使相隔不足 168 小时', () => {
+    const scores = Array.from({ length: 8 }, (_, i) => ev(i ? 8 : 0, {
+      ts: new Date(2026, 11, 9 + i, 23, i ? 30 : 45).getTime(), scale: 10,
+    }));
+    expect(averageLast7(state(...scores), new Date(2026, 11, 16, 23, 31).getTime())).toBe(8);
+  });
+
+  it('凌晨 4 点整才移除第七天的分数，空白日不参与均分', () => {
+    const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime();
+    const s = state(ev(6, { ts: at(10, 4), scale: 10 }));
+    expect(averageLast7(s, at(17, 3, 59))).toBe(6);
+    expect(averageLast7(s, at(17, 4))).toBeNull();
+  });
+
   it('空历史：todayScore 与 average 均为 null', () => {
     expect(todayScore(state())).toBeNull();
     expect(averageLast7(state())).toBeNull();

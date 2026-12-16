@@ -34,8 +34,11 @@ export function toggle(anchor: HTMLElement, s: AppState, currentId: string, onPi
   const ids = Object.keys(s.chains).filter((id) => !id.endsWith('预约'));
   const rows = ids.map((id) => {
     const v = computeChain(s, id);
-    const st = v?.activeSince ? '<span class="pick-st" title="专注中">●</span>'
-      : (['booked', 'due'].includes(bookingState(s, id).phase) ? '<span class="pick-st" title="预约中">◔</span>' : '');
+    const phase = bookingState(s, id).phase;
+    const st = phase === 'overdue' ? '<span class="pick-st">⚠ 失约</span>'
+      : phase === 'due' ? '<span class="pick-st">⚠ 到期</span>'
+      : phase === 'booked' ? '<span class="pick-st" title="预约中">◔</span>'
+      : v?.activeSince ? '<span class="pick-st" title="专注中">●</span>' : '';
     return `<button class="pick-row${id === currentId ? ' pick-cur' : ''}" data-id="${id}">
       <span class="pick-id">${id}</span>
       <span class="pick-name">${esc(s.chains[id]?.name ?? id)}</span>

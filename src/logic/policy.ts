@@ -88,7 +88,7 @@ export function policyView(s: AppState, now = Date.now()): PolicyView {
         detach(e.policyId); // 防御：重复上树先解除旧边
         // passive 防御清算：alive 仍为 true 的重复上树（缺对应 fail 的异常序列），
         // 先把上一段存续期入账再重置段起点（合法 revive 走过 fail，alive=false，不触发）
-        if (n.kind === 'passive' && n.alive && n.onTreeSince !== null) {
+        if (n.kind === 'passive' && n.alive && n.frozenSince === null && n.onTreeSince !== null) {
           n.daysTotal += daysBetween(n.onTreeSince, e.ts);
         }
         n.parent = e.parent ?? null;
@@ -110,7 +110,7 @@ export function policyView(s: AppState, now = Date.now()): PolicyView {
       }
       case 'policy_freeze': {
         // 封舱：结算义务暂停；passive 先清算舱前存续段（[join, freeze) 含头不含尾，与 fail 清算同约定）
-        if (n.kind === 'passive' && n.onTreeSince !== null) {
+        if (n.kind === 'passive' && n.frozenSince === null && n.onTreeSince !== null) {
           n.daysTotal += daysBetween(n.onTreeSince, e.ts);
         }
         n.frozenSince = e.ts;
@@ -136,16 +136,16 @@ export function policyView(s: AppState, now = Date.now()): PolicyView {
           const m = nodes[cur];
           if (!m) continue;
           detach(cur);
+          // 父节点熄灭可能连带舱内子节点。封舱时已结清此前的存续段。
+          if (m.kind === 'passive' && m.alive && m.frozenSince === null && m.onTreeSince !== null) {
+            m.daysTotal += daysBetween(m.onTreeSince, e.ts);
+          }
           m.alive = false;
           m.doneToday = false;
           m.frozenSince = null; // 出舱路径之一：熄灭下树（正常应先启封，此处防御异常序列）
           m.frozenReason = undefined;
           m.frozenExpectedUntil = undefined;
-          // passive 清算当前存续段（[join, fail) 含头不含尾）；onTreeSince 故意不清——
-          // 它兼作"曾上过树"标记（main 据此区分 revive）
-          if (m.kind === 'passive' && m.onTreeSince !== null) {
-            m.daysTotal += daysBetween(m.onTreeSince, e.ts);
-          }
+          // 保留 onTreeSince 供复活判断。
           stack.push(...m.children);
           m.children = [];
         }

@@ -2,8 +2,8 @@
 // 类型定义（架构宪法的物化）
 //
 // 数据流四句话：
-// 1. 所有数据在单个 localStorage key `ctdp_v1`（本文件 STORAGE_KEY）
-// 2. 用户每次操作 = 向 events 追加一条不可变事件（append-only，永不删除）
+// 1. IndexedDB 保存完整存档，首次读取兼容 localStorage 的 ctdp_v1（见 state.ts）
+// 2. 行为记录只追加，链与国策定义可更新，一次操作一次事务
 // 3. 一切视图（链长/活跃态/评分/判例库）从 events 纯函数重算，状态里不存派生值
 // 4. 清零 = fail 事件；历史事件永在（判例法的证据链）
 // ─────────────────────────────────────────────────────────────
@@ -73,7 +73,7 @@ export interface PolicyDef {
   createdAt: number;
   /** 卡片要点（简略版，列表显示） */
   brief?: string;
-  /** 详情页装饰（自由文本 + emoji + 图片 URL；localStorage 只存 URL 不存图片本体） */
+  /** 详情页装饰（自由文本 + emoji + 图片 URL，仅存 URL） */
   detail?: string;
   /** 凭证计量单位的显示名（如 '晚' / '节点' / '入座天'）。
    *  计量单位属于国策定义（数据）而非渲染逻辑（代码）；缺省按类型推导（见 logic/policy.ts 的 unitLabel） */
