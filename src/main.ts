@@ -4,11 +4,13 @@
 import { load, append, normalizeState, persist, loadUiChain, saveUiChain, addPolicy, updatePolicy, addChain, updateChainName } from './state';
 import { bookingState } from './logic/chain';
 import { policyView, canJoin, canFreeze, canUnfreeze, baseRequirement } from './logic/policy';
-import { canBackfillYesterday, backfillTs, backfillWindowOpen, todayScore } from './logic/score';
+import { backfillTs, backfillWindowOpen } from './logic/score';
+import { renderEcho, resetEcho } from './ui/renderEcho';
+import './ui/echo.css';
 import { dayKey } from './logic/day';
 import { render } from './ui/render';
 import { renderPolicy } from './ui/renderPolicy';
-import { openVerdictDialog, openScoreDialog, openScoreLogDialog, openImportConfirm, openNewChainDialog, openRenameChainDialog } from './ui/dialogs';
+import { openVerdictDialog, openScoreLogDialog, openImportConfirm, openNewChainDialog, openRenameChainDialog } from './ui/dialogs';
 import { toggle as toggleChainDrop, close as closeChainDrop } from './ui/chainDrop';
 import {
   openNewPolicyDialog, openSettleDialog, openJoinDialog,
@@ -25,8 +27,8 @@ const root = document.getElementById('app') as HTMLElement;
 let S: AppState;
 const changes = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ctdp-rsip') : null;
 let currentId = loadUiChain('C1');
-let tab: 'chain' | 'policy' = 'chain';
-
+type Tab = 'chain' | 'policy' | 'echo';
+let tab: Tab = 'chain';
 function selectValidChain(): void {
   if (!S.chains[currentId]) currentId = Object.keys(S.chains).find(id => !id.endsWith('预约')) ?? 'C1';
 }
@@ -52,7 +54,7 @@ async function refreshStorage(): Promise<void> {
   }
 }
 
-async function saveChange(next: AppState, selectId?: string): Promise<boolean> {
+async function saveChange(next: AppState, selectId?: string, afterSave?: () => void): Promise<boolean> {
   revision++;
   let saved;
   try {
@@ -68,6 +70,7 @@ async function saveChange(next: AppState, selectId?: string): Promise<boolean> {
   }
   revision++;
   S = saved;
+  afterSave?.();
   changes?.postMessage('saved');
   if (selectId) {
     currentId = selectId;
@@ -82,11 +85,37 @@ function commit(...events: ChainEvent[]): Promise<boolean> {
   return saveChange(append(S, ...events));
 }
 
-function rerender(): void {
-  if (tab === 'policy') renderPolicy(root, S, policyHandlers, tab);
-  else render(root, S, handlers, currentId);
+function switchTab(next: Tab) {
+  if (tab === next) return;
+  closeChainDrop();
+  tab = next;
+  rerender();
+  window.scrollTo(0, 0);
 }
 
+function rerender(): void {
+  if (tab === 'policy') renderPolicy(root, S, policyHandlers);
+  else if (tab === 'echo') renderEcho(root, S, {
+    onLog: handlers.onScoreLog,
+    refresh: rerender,
+    save: (events, done) => saveChange(append(S, ...events), undefined, done),
+  });
+  else render(root, S, handlers, currentId);
+
+  const nav = document.createElement('nav');
+  nav.className = 'tabbar';
+  const labels = { chain: '链', policy: '国策', echo: '回响' };
+  for (const id of Object.keys(labels) as Tab[]) {
+    const button = document.createElement('button');
+    button.id = 'tab-' + id;
+    button.className = 'tab' + (id === tab ? ' active' : '');
+    if (id === tab) button.setAttribute('aria-current', 'page');
+    button.textContent = labels[id];
+    button.onclick = () => switchTab(id);
+    nav.append(button);
+  }
+  root.append(nav);
+}
 function notify(title: string, body: string, chainId: string): void {
   try {
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
@@ -119,7 +148,7 @@ function importJson(): void {
       if (!Array.isArray(data?.events)) { alert('文件结构不符'); return; }
       if (await openImportConfirm(data.events.length)) {
         const next = normalizeState(data);
-        if (next) await saveChange(next);
+        if (next) await saveChange(next, undefined, resetEcho);
         else alert('数据校验失败，未替换');
       }
     } catch {
@@ -193,58 +222,13 @@ const handlers = {
     const e = await openVerdictDialog(chainId, 'amend');
     if (e) commit(e);
   },
-  onScore: async () => {
-    // 同日再评 = 显式修正（append-only：旧分留在事件流，显示与统计以最新为准）——确认前置，防误触双评
-    const already = todayScore(S);
-    if (already && !confirm(`今日已评 ${already.score} 分。再次评分视为修正（旧分保留在事件流，显示与统计以最新为准），继续？`)) return;
-    // 赢麻了（G6）内嵌评分弹窗：存在该国策才显示喜报区；定级即自动记执行（supplyBy:'score' 首次落地）
-    const winId = Object.keys(S.policies).find((id) => S.policies[id].name.includes('赢麻了'));
-    const e = await openScoreDialog({ canBackfill: canBackfillYesterday(S), showWin: winId !== undefined });
-    if (!e) return;
-    const batch: ChainEvent[] = [e];
-    if (e.winTier && winId) {
-      const ts = e.backfill ? e.ts : Date.now();
-      const k = dayKey(ts);
-      const done = S.events.some((x) => x.type === 'policy_done' && x.policyId === winId && dayKey(x.ts) === k);
-      if (!done) batch.push({ ts, type: 'policy_done', policyId: winId });
-    }
-    if (e.backfill) {
-      // 补录路径：同步补记评分国策的昨日结算（按名匹配"评分/回响"的唯一非被动国策才询问，不做静默猜测；
-      // 只看名不看要求全文——避免"赢麻了"等锚定评分的国策因要求文本含"评分"而误中）
-      const target = Object.entries(S.policies).filter(([, d]) =>
-        d.kind !== 'passive' && (d.name.includes('评分') || d.name.includes('回响')));
-      if (target.length === 1) {
-        const yk = dayKey(e.ts);
-        const already = [...S.events, ...batch].some((x) => x.type === 'policy_done' && x.policyId === target[0][0] && dayKey(x.ts) === yk);
-        if (!already && confirm('一并补记昨晚的「睡前评分」国策结算（时间记为昨晚）？')) {
-          batch.push({ ts: e.ts, type: 'policy_done', policyId: target[0][0] });
-        }
-      }
-      await commit(...batch);
-      return; // 现在是早上，今日结算软引导不适用
-    }
-    if (!await commit(...batch)) return;
-    // 评分后的软引导：国策结算了吗（两个睡前仪式合一；passive 免结算，不数）
-    if (Object.keys(S.policies).length > 0) {
-      const v = policyView(S);
-      const unsettled = Object.values(v.nodes).filter((n) => n.alive && !n.doneToday && n.kind !== 'passive' && n.frozenSince == null).length;
-      if (unsettled > 0) {
-        setTimeout(() => {
-          if (confirm(`还有 ${unsettled} 条在树国策今日未结算，现在结算吗？`)) {
-            void policyHandlers.onSettle();
-          }
-        }, 200);
-      }
-    }
-  },
+  onScore: () => switchTab('echo'),
   onExport: exportJson,
   onImport: importJson,
   onScoreLog: () => { void openScoreLogDialog(S); },
-  onSwitchTab: (t: 'chain' | 'policy') => { tab = t; rerender(); },
 };
 
 const policyHandlers = {
-  onSwitchTab: (t: 'chain' | 'policy') => { tab = t; rerender(); },
   onNewPolicy: async () => {
     const def = await openNewPolicyDialog();
     if (def) await saveChange(addPolicy(S, def));
@@ -384,7 +368,8 @@ async function start(): Promise<void> {
   startClock({
     getState: () => S,
     getCurrentId: () => currentId,
-    rerender,
+    // 跨链提醒仍然运行。预约阶段变化不能打断回响输入或关闭国策侧栏。
+    rerender: () => { if (tab === 'chain') rerender(); },
     notify,
   });
 }

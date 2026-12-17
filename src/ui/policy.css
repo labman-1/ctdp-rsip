@@ -180,6 +180,7 @@ dialog.policy-dialog {
 .settle-item label:has(:checked) { color: #a6c7af; }
 .settle-item input { width: 17px; height: 17px; flex: none; }
 .settle-item small { margin-left: auto; white-space: nowrap; color: var(--dim); }
+.settle-item small:empty { display: none; }
 .settle-item summary { position: absolute; top: 0; right: 0; line-height: 48px; width: 54px; text-align: right; font-size: 12px; color: var(--dim); }
 .settle-item details[open] summary { color: var(--gold); }
 .settle-rule, .optional-group p { font-size: 13px; line-height: 1.75; color: #c3c1b9; white-space: pre-wrap; padding: 0 8px 12px 27px; }

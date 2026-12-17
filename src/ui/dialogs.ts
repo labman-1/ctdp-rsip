@@ -1,9 +1,9 @@
-// 原生 <dialog> 模态：判例裁决（下必为例）与睡前评分（G1）。
+// 原生 <dialog> 模态：判例、评分日志和存档操作。
 // 零依赖、移动端友好、showModal 自带焦点陷阱。
 // 所有弹窗统一生命周期：按钮路径与 Esc/外部关闭路径都经 settled 防重入收口。
 
 import type { AppState, ChainEvent } from '../types';
-import { SCORE_ANCHORS, scoreHistory, backfillTs } from '../logic/score';
+import { SCORE_ANCHORS, scoreHistory } from '../logic/score';
 import { wireLifecycle } from './lifecycle';
 import { fmtTime } from './render';
 
@@ -53,72 +53,6 @@ export function openVerdictDialog(chainId: string, mode: 'now' | 'amend' = 'now'
 
     document.body.appendChild(dlg);
     dlg.showModal();
-  });
-}
-
-/** 睡前评分弹窗 — G1 根国策。0-10 分制，0.5 步进（滑块）。
- *  canBackfill：补录窗口开且昨晚未评时，提供"补昨晚"开关（时间记为昨晚 23:30，带补录标记）。
- *  showWin：存在"赢麻了"国策时显示喜报区（定级即由调用方自动记该国策执行——supplyBy:'score' 落地）。
- *  resolve：score 事件或 null */
-export function openScoreDialog(opts: { canBackfill?: boolean; showWin?: boolean } = {}): Promise<ChainEvent | null> {
-  const bf = opts.canBackfill === true;
-  const win = opts.showWin === true;
-  return new Promise((resolve) => {
-    const dlg = el(`
-      <dialog>
-        <h3>睡前评分${bf ? ' · 可补昨晚' : ''}</h3>
-        <div class="hint">躺上床后回想今天。0–10 分，0.5 步进：${Object.entries(SCORE_ANCHORS).map(([k, v]) => `${k} ${v}`).join(' / ')}。评分本身就是一次复盘。</div>
-        ${bf ? `<label class="bf-check"><input type="checkbox" id="bf-check" /><span>补昨晚（昨晚忘评：按昨晚的草稿打分，时间记为昨晚 23:30）</span></label>` : ''}
-        <div class="score-slider">
-          <div class="score-value" id="score-value">5.0</div>
-          <input type="range" id="score-input" min="0" max="10" step="0.5" value="5" />
-          <div class="score-marks"><span>0</span><span>2</span><span>5</span><span>8</span><span>10</span></div>
-        </div>
-        <textarea placeholder="一句话（建议引用一个事实而非评判）：今天下午打了一个节点"></textarea>
-        ${win ? `
-        <div class="settle-bf">
-          <div class="bf-hint">赢麻了 · 今日最大喜报（定级即自动记执行，无喜报选"平"）</div>
-          <input id="win-name" placeholder="喜报名（可选，如：搞定高数第三章）" maxlength="40" />
-          <select id="win-tier">
-            <option value="">— 跳过（漏=漏，不算失败）—</option>
-            <option value="平">平（无喜报）</option>
-            <option value="小赢">小赢</option>
-            <option value="中赢">中赢</option>
-            <option value="大赢">大赢</option>
-            <option value="赢麻了">赢麻了（顶档）</option>
-          </select>
-        </div>` : ''}
-        <div class="dlg-actions">
-          <button data-act="ok">记下</button>
-          <button class="cancel" data-act="cancel">取消</button>
-        </div>
-      </dialog>`);
-
-    const finish = wireLifecycle(dlg, resolve);
-    const slider = () => dlg.querySelector('#score-input') as HTMLInputElement;
-    const valueEl = () => dlg.querySelector('#score-value') as HTMLElement;
-    let picked = 5;
-
-    dlg.querySelector('[data-act="ok"]')?.addEventListener('click', () => {
-      const note = (dlg.querySelector('textarea') as HTMLTextAreaElement).value.trim();
-      const isBf = bf && (dlg.querySelector('#bf-check') as HTMLInputElement | null)?.checked === true;
-      const winName = win ? (dlg.querySelector('#win-name') as HTMLInputElement).value.trim() : '';
-      const winTier = win ? (dlg.querySelector('#win-tier') as HTMLSelectElement).value : '';
-      const winFields = { winName: winName || undefined, winTier: winTier || undefined };
-      finish(isBf
-        ? { ts: backfillTs(Date.now()), type: 'score', score: picked, scale: 10, note: note || undefined, backfill: true, ...winFields }
-        : { ts: Date.now(), type: 'score', score: picked, scale: 10, note: note || undefined, ...winFields });
-    });
-    dlg.querySelector('[data-act="cancel"]')?.addEventListener('click', () => finish(null));
-
-    document.body.appendChild(dlg);
-    dlg.showModal();
-    requestAnimationFrame(() => {
-      slider().addEventListener('input', () => {
-        picked = Number(slider().value);
-        valueEl().textContent = picked.toFixed(1);
-      });
-    });
   });
 }
 

@@ -3,7 +3,6 @@ import { policyView, canUnfreeze, type PolicyView } from '../logic/policy';
 import { bindPolicyDetail, policyDetail, type PolicyAction } from './policyDialogs';
 import { escapePolicyText as esc, kindNames, policyProgress } from './policyPresentation';
 export interface PolicyHandlers {
-  onSwitchTab(tab: 'chain' | 'policy'): void;
   onNewPolicy(): void;
   onSettle(): void;
   onJoin(id: string): void;
@@ -41,8 +40,7 @@ function treeOf(s: AppState, v: PolicyView): string {
   const columns = Math.max(1, Math.min(3, roots.reduce((n, r) => n + r.width, 0)), ...roots.map(r => r.width));
   return `<div class="forest" style="--columns:${columns}">${roots.map(r => r.html).join('')}</div>`;
 }
-export function renderPolicy(root: HTMLElement, s: AppState, h: PolicyHandlers, tab: 'chain' | 'policy'): void {
-  if (tab !== 'policy') return; // main 负责分发，此处只渲染国策 tab
+export function renderPolicy(root: HTMLElement, s: AppState, h: PolicyHandlers): void {
   const v = policyView(s);
 
   // 状态条四字段：巡逻全局的全部 UI
@@ -107,13 +105,7 @@ export function renderPolicy(root: HTMLElement, s: AppState, h: PolicyHandlers, 
       <span class="weekavg"><span class="ver">v${__APP_VERSION__}</span></span>
       <span></span>
     </div>
-    <nav class="tabbar">
-      <button class="tab" id="tab-chain">链</button>
-      <button class="tab active" id="tab-policy">国策</button>
-    </nav>
   `;
-
-  root.querySelector('#tab-chain')?.addEventListener('click', () => h.onSwitchTab('chain'));
   root.querySelector('#btn-settle')?.addEventListener('click', () => h.onSettle());
   root.querySelector('#stat-today')?.addEventListener('click', () => h.onSettle());
   root.querySelector('#btn-freeze')?.addEventListener('click', () => h.onFreeze());

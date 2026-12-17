@@ -3,7 +3,7 @@
 
 import type { AppState, PolicyDef, PolicyKind } from '../types';
 import { policyView, collapseList, backfillCandidates, baseRequirement, type PolicyView } from '../logic/policy';
-import { policyProgress, kindNames, escapePolicyText as esc2 } from './policyPresentation';
+import { policyProgress, kindNames, settlementRow, escapePolicyText as esc2 } from './policyPresentation';
 import { wireLifecycle } from './lifecycle';
 
 function el(html: string): HTMLDialogElement {
@@ -81,13 +81,7 @@ export function openSettleDialog(s: AppState): Promise<{ today: string[]; yester
       return ids.map(id => {
         const def = s.policies[id];
         const done = attr !== 'bfid' && v.nodes[id].doneToday;
-        return `<div class="settle-item">
-          <label><input type="checkbox" data-${attr}="${esc2(id)}" ${done ? 'checked disabled' : ''}>
-            <span>${esc2(def.name)}</span>${done ? '<small>已记录</small>' : ''}</label>
-          <details><summary aria-label="${esc2(def.name)}的执行要求">要求</summary>
-            <div class="settle-rule">${esc2(def.requirement)}</div>
-          </details>
-        </div>`;
+        return settlementRow(id, def, attr, done);
       }).join('');
     }
     const dlg = el(`
