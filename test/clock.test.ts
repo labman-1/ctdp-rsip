@@ -1,9 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startClock, titleFor } from '../src/ui/clock';
+import { countdownText, startClock, titleFor } from '../src/ui/clock';
 import { BOOKING_WINDOW_MS, BOOKING_GRACE_MS } from '../src/logic/chain';
 import type { AppState } from '../src/types';
 
 const BASE = 'CTDP·RSIP';
+
+it('预约和宽限倒计时向上取整，过期不显示负数', () => {
+  expect(countdownText(BOOKING_WINDOW_MS, 0)).toBe('10:00');
+  expect(countdownText(BOOKING_GRACE_MS, 1000)).toBe('4:59');
+  expect(countdownText(1000, 999)).toBe('0:01');
+  expect(countdownText(1000, 1001)).toBe('0:00');
+});
 const DUE = '⚠ 预约到期 · 立即触发';
 const OVERDUE = '⚠ 预约失约 · 待裁决';
 

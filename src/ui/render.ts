@@ -3,7 +3,9 @@
 // tab 分发：链视图渲染整个页面并挂 tabbar；国策 tab 的切换由 main 拦截（见 renderPolicy）。
 
 import type { AppState } from '../types';
-import { computeChain, verdictList, bookingState } from '../logic/chain';
+import { computeChain, verdictList, bookingState, BOOKING_GRACE_MS } from '../logic/chain';
+import { addTerrain, dialFrame } from './dial';
+import { countdownText } from './clock';
 import { todayScore, averageLast7, canBackfillYesterday } from '../logic/score';
 
 export interface Handlers {
@@ -41,7 +43,7 @@ const EVENT_LABEL: Record<string, string> = {
 
 export function render(root: HTMLElement, s: AppState, h: Handlers, currentId: string): void {
   // UI 状态外置：记录展开中的 details 位置，重建后恢复（全量重渲染不携带 UI 状态）
-  const openIndexes = Array.from(root.querySelectorAll('details'))
+  const openIndexes = Array.from(root.querySelectorAll('details.section'))
     .map((d, i) => (d as HTMLDetailsElement).open ? i : -1)
     .filter((i) => i >= 0);
   const chain = computeChain(s, currentId);
@@ -51,65 +53,53 @@ export function render(root: HTMLElement, s: AppState, h: Handlers, currentId: s
   const active = chain.activeSince !== null;
   const mins = active ? Math.max(0, Math.floor((Date.now() - (chain.activeSince as number)) / 60000)) : 0;
 
-  const statusHtml = active
-    ? `<div class="status active">专注中 · 已 <span id="elapsed">${mins}</span> 分 — 手机离手</div>`
-      : booking.phase === 'booked'
-        ? `<div class="status active">预约中 · 剩余 <span id="countdown">--:--</span></div>
-           <div class="status" style="font-size:12px; margin-top:4px">锁屏场景请顺手设一个 10 分钟系统倒计时（页面后台时提醒不可靠）</div>`
-      : booking.phase === 'due'
-        ? `<div class="status active">预约到期 · 宽限中 — 立即触发</div>`
-        : booking.phase === 'overdue'
-          ? `<div class="status" style="color:var(--danger)">预约失约 · 待裁决</div>`
-          : `<div class="status">未触发${bookingChain && bookingChain.length > 0 ? ` · 预约链 #${bookingChain.length}` : ''}</div>`;
-
-  // 按钮组：active 优先；其次预约状态机；最后 idle
+  const phase = booking.phase;
+  const booked = phase === 'booked' || phase === 'due';
+  const status = active ? '专注中' : phase === 'booked' ? '预约中' : phase === 'due' ? '宽限中' : phase === 'overdue' ? '失约待裁决' : '待触发';
+  const end = (booking.deadline ?? 0) + (phase === 'due' ? BOOKING_GRACE_MS : 0);
+  const readout = active ? `已专注 <span id="elapsed">${mins}</span> 分钟`
+    : booked ? `剩余 <span id="countdown">${countdownText(end, Date.now())}</span>`
+    : `预约链　${bookingChain?.length ?? 0}`;
+  const scout = `<button id="btn-scout" title="侦查不计入链长">侦查 +1 <span>${chain.scoutCount}</span></button>`;
+  // 预约和立即触发始终在第二排左侧。完成与裁决只在进入对应状态后出现。
   const actionsHtml = active
-    ? `<button id="btn-trigger" disabled>触发</button>
-       <button id="btn-done">完成</button>
-       <button id="btn-fail" class="danger">失败</button>`
-    : booking.phase === 'overdue'
-      ? `<button id="btn-booking-verdict" class="danger" style="grid-column: 1 / -1">失约裁决（下必为例）</button>`
-      : booking.phase === 'booked' || booking.phase === 'due'
-        ? `<button id="btn-trigger" class="primary" style="grid-column: span 2; font-weight:600">立即触发</button>
-           <button id="btn-booking-verdict" class="danger">失约裁决</button>`
-        : `<button id="btn-trigger">触发</button>
-           <button id="btn-booking" ${booking.phase === 'none' ? '' : 'disabled'}>预约</button>
-           <button id="btn-fail" class="danger" disabled>失败</button>`;
-
+    ? `<button id="btn-done" class="primary wide">完成</button>
+       <button id="btn-fail" class="danger wide">疑似违规 · 裁决</button>`
+    : phase === 'overdue'
+      ? `<button id="btn-booking-verdict" class="danger wide">失约裁决</button>
+         <small class="wide">裁决仅影响本条预约链</small>`
+      : booked
+        ? `<div class="booking-line wide"><span>${phase === 'due' ? '宽限内仍可兑现' : '预约链　'+(bookingChain?.length ?? 0)}</span>
+             <button id="btn-booking-verdict" class="danger">失约裁决</button></div>
+           <button id="btn-trigger" class="primary">立即触发</button>${scout}`
+        : `<button id="btn-trigger" class="primary wide">触发</button>
+           <button id="btn-booking">预约</button>${scout}`;
   const today = todayScore(s);
   const avg = averageLast7(s);
   const verdicts = verdictList(s, currentId);
-  // 本链事件（含预约链）+ 评分（全局睡前仪式，跨链可见）；国策事件属国策 tab 语义域，不在此显示。
-  // 全量事件流（后台总库）不因视图过滤而变化，导出永远为全量。
-  // 本链事件（含预约链），严格按链过滤。评分与国策事件各有语义域：
-  // 评分回看=上方"日志"按钮（评分日志弹窗）；国策事件=国策 tab。
-  // 全量事件流（后台总库）不因视图过滤而变化，导出永远为全量。
+  // 评分与国策有独立的查看入口，此处只展示本链及对应预约链。
   const chainEvents = [...s.events].reverse().filter((e) =>
     e.chain !== undefined && (e.chain === currentId || e.chain === currentId + '预约'));
   const recent = chainEvents.slice(0, 60);
 
   root.innerHTML = `
     <div class="topbar">
-      <button id="btn-chain" class="chain-switch" title="点击选择链">${esc(chain.name)} <span style="opacity:.5">▾</span></button>
+      <button id="btn-chain" class="chain-switch" title="点击选择链">
+        <span>${esc(currentId)}</span><strong>${esc(chain.name)}</strong>⌄
+      </button>
       <span class="topbar-right">
-        <button id="btn-rename-chain" class="mini" title="重命名当前链">✎</button>
-        <button id="btn-new-chain" class="mini" title="新建链（按行为类型分：算法/工程/锻炼…）">＋链</button>
+        <button id="btn-rename-chain" class="mini" title="重命名当前链" aria-label="重命名当前链">✎</button>
+        <button id="btn-new-chain" class="mini" title="新建链">＋链</button>
       </span>
     </div>
-
-    <div class="hero">
-      <div class="num">${chain.length}</div>
-      ${statusHtml}
+    <div class="hero${active ? ' focused' : ''}">
+      ${dialFrame}
+      <div class="status${!active && phase === 'overdue' ? ' overdue' : ''}">${status}</div>
+      <div class="num" aria-label="当前链长 ${chain.length}" style="--digits:${Math.max(2, String(chain.length).length)}">${chain.length}</div>
+      <div class="readout">${readout}</div>
     </div>
-
-    ${active ? '' : `
-    <div class="scoutrow">
-      <span>侦查 ×${chain.scoutCount} · 不进链长</span>
-      <button id="btn-scout" title="刚读完一道题、想清思路即点（5 分钟起步，零负担放弃；进了状态可顺势点正式触发）">侦查 +1</button>
-    </div>`}
-
     <div class="actions">${actionsHtml}</div>
-
+    ${!active && phase === 'booked' ? '<p class="lock-hint">锁屏时网页提醒可能延迟，可另设 10 分钟系统倒计时。</p>' : ''}
     <div class="toolrow">
       <span>${today ? '今日已评分 ✓' : '今日未评分'}${canBackfillYesterday(s) ? ' <span class="bf-hint">昨晚漏评 · 中午 12 点前可补</span>' : ''}</span>
       <div class="toolbtns">
@@ -119,7 +109,7 @@ export function render(root: HTMLElement, s: AppState, h: Handlers, currentId: s
     </div>
 
     <details class="section">
-      <summary><span>判例库 · ${chain.name}</span><span>${verdicts.length} 条</span></summary>
+      <summary><span>判例库 · ${esc(chain.name)}</span><span>${verdicts.length} 条</span></summary>
       <div class="itemlist">${
         verdicts.length === 0
           ? '<div class="row">（尚无判例 — 疑似违规时当场裁决登记）</div>'
@@ -155,8 +145,8 @@ export function render(root: HTMLElement, s: AppState, h: Handlers, currentId: s
     </nav>
   `;
 
+  addTerrain(root.querySelector<HTMLElement>('.hero')!);
   root.querySelector('#tab-policy')?.addEventListener('click', () => h.onSwitchTab('policy'));
-
   root.querySelector('#btn-chain')?.addEventListener('click', h.onSwitchChain);
   root.querySelector('#btn-new-chain')?.addEventListener('click', h.onNewChain);
   root.querySelector('#btn-rename-chain')?.addEventListener('click', h.onRenameChain);
@@ -165,8 +155,13 @@ export function render(root: HTMLElement, s: AppState, h: Handlers, currentId: s
   root.querySelector('#btn-booking-verdict')?.addEventListener('click', h.onBookingVerdict);
   root.querySelectorAll<HTMLElement>('.amend').forEach((a) =>
     a.addEventListener('click', () => h.onAmend(a.dataset.chain ?? '')));
-  root.querySelector('#btn-done')?.addEventListener('click', h.onDone);
-  root.querySelector('#btn-fail')?.addEventListener('click', h.onFail);
+  // 防止触发后鼠标连点误落到刚出现的完成或裁决按钮。键盘操作不受影响。
+  const afterTrigger = (action: () => void) => (event: MouseEvent) => {
+    if (event.detail && (event.detail > 1 || Date.now() - (chain.activeSince ?? 0) < 350)) return;
+    action();
+  };
+  root.querySelector<HTMLButtonElement>('#btn-done')?.addEventListener('click', afterTrigger(h.onDone));
+  root.querySelector<HTMLButtonElement>('#btn-fail')?.addEventListener('click', afterTrigger(h.onFail));
   root.querySelector('#btn-scout')?.addEventListener('click', h.onScout);
   root.querySelector('#btn-score')?.addEventListener('click', h.onScore);
   root.querySelector('#btn-score-log')?.addEventListener('click', h.onScoreLog);

@@ -49,7 +49,7 @@ export function toggle(anchor: HTMLElement, s: AppState, currentId: string, onPi
   drop.className = 'chain-drop';
   drop.innerHTML = rows;
   const rect = anchor.getBoundingClientRect();
-  drop.style.left = `${rect.left}px`;
+  drop.style.left = `${Math.max(6, Math.min(rect.left, window.innerWidth - 290))}px`;
   drop.style.top = `${rect.bottom + 6}px`;
   drop.querySelectorAll<HTMLButtonElement>('.pick-row').forEach((b) =>
     b.addEventListener('click', (ev) => {

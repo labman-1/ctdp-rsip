@@ -4,7 +4,7 @@
 // 依赖全部注入（不读全局），便于将来单独测试。
 // ─────────────────────────────────────────────────────────────
 
-import { bookingState, computeChain, phaseAt } from '../logic/chain';
+import { bookingState, computeChain, phaseAt, BOOKING_GRACE_MS } from '../logic/chain';
 import type { BookingPhase } from '../logic/chain';
 import type { AppState } from '../types';
 
@@ -39,6 +39,11 @@ function deadlines(s: AppState): Map<string, number | null> {
     if (!id.endsWith('预约')) result.set(id, bookingState(s, id).deadline);
   }
   return result;
+}
+
+export function countdownText(deadline: number, now: number): string {
+  const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
 export function startClock(deps: ClockDeps): () => void {
@@ -90,10 +95,8 @@ export function startClock(deps: ClockDeps): () => void {
     // 预约倒计时文本（局部更新）
     const el = document.getElementById('countdown');
     if (el && deadline !== null) {
-      const remain = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-      const m = Math.floor(remain / 60);
-      const sec = String(remain % 60).padStart(2, '0');
-      el.textContent = `${m}:${sec}`;
+      const grace = phases.get(current) === 'due' ? BOOKING_GRACE_MS : 0;
+      el.textContent = countdownText(deadline + grace, now);
     }
     // 主链专注中的经过分钟数（局部更新）
     const elapsedEl = document.getElementById('elapsed');

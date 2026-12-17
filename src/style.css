@@ -1,15 +1,13 @@
-/* 极简黑白 — 反成瘾设计：无动画（除 150ms 过渡）、无音效、无庆祝效果。
-   设计验收标准：打开 → 操作 → 30 秒内关闭。 */
-
+/* 静态地形与表盘不参与计分，操作区保留同一位置。 */
 :root {
-  --bg: #101010;
-  --fg: #e8e8e8;
-  --dim: #8f8f8f;
-  --line: #2a2a2a;
-  --danger: #c07070;
-  --radius: 10px;
+  --bg: #111315;
+  --fg: #f5f0e5;
+  --dim: #b5b3ad;
+  --line: #373a3d;
+  --danger: #ed9e90;
+  --gold: #e9c48b;
+  --radius: 11px;
 }
-
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body {
@@ -20,71 +18,83 @@ html, body {
 }
 
 #app {
-  max-width: 460px;
+  max-width: 430px;
   margin: 0 auto;
   padding: max(16px, env(safe-area-inset-top)) 20px 40px;
 }
 
-/* ── 顶栏 ── */
-.topbar {
+/* 链页 */
+body { overflow-x: clip; }
+.topbar, .chain-switch, .topbar-right, .booking-line {
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  color: var(--dim);
-  font-size: 13px;
-  padding: 6px 2px 14px;
-  border-bottom: 1px solid var(--line);
-}
-.chain-switch {
-  border: none;
-  background: transparent;
-  color: var(--dim);
-  font-size: 13px;
-  min-height: 32px;
-  padding: 0 4px;
-  cursor: pointer;
-  font-family: inherit;
-}
-.chain-switch:active { background: transparent; }
-.topbar-right { display: flex; align-items: baseline; gap: 10px; }
-.topbar-right button.mini { min-height: 24px; font-size: 11px; padding: 0 8px; }
-
-/* ── 链长（页面唯一主角）── */
-.hero {
-  text-align: center;
-  padding: 34px 0 10px;
-}
-.hero .num {
-  font-size: clamp(88px, 28vw, 176px);
-  font-weight: 700;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-}
-.hero .status {
-  color: var(--dim);
-  font-size: 14px;
-  margin-top: 10px;
-}
-.hero .status.active { color: var(--fg); }
-
-/* ── 侦查行（轻承诺：视觉重量低于下方主操作键） ── */
-.scoutrow {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-top: 10px;
-  font-size: 13px;
-  color: var(--dim);
+  justify-content: space-between;
+  gap: 10px;
 }
-.scoutrow button { min-height: 36px; font-size: 13px; padding: 0 14px; color: var(--dim); }
-
-/* ── 操作键 ── */
+.topbar { margin: 0 auto clamp(8px, 1.6vh, 22px); }
+.chain-switch {
+  min-width: 0;
+  border: none;
+  color: var(--dim);
+  min-height: 42px;
+}
+.chain-switch strong {
+  letter-spacing: 1px;
+  font-size: 19px;
+  font-weight: 550;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg);
+}
+.chain-switch span { font-size: 13px; border: 1px solid #a889585c; border-radius: 6px; color: var(--gold); padding: 3px 7px; }
+.topbar-right { flex: none; gap: 6px; }
+.topbar-right button.mini { min-height: 38px; padding: 0 9px; font-size: 14px; }
+.hero {
+  width: min(92%, clamp(236px, 39svh, 368px));
+  aspect-ratio: 1;
+  margin: auto;
+  display: grid;
+  place-items: center;
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+}
+.hero canvas, .hero svg { position: absolute; pointer-events: none; }
+.hero canvas { z-index: -2; width: 100vw; height: 125%; }
+.hero.focused canvas { opacity: .23; }
+.hero svg { z-index: -1; width: 100%; height: 100%; }
+.hero .num {
+  font: 350 min(37cqw, calc(92cqw / var(--digits))) / 1 'Segoe UI', Arial, sans-serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -.055em;
+  padding: 0 .055em 3% 0;
+}
+.hero .status, .hero .readout { position: absolute; font-size: clamp(13px, 4.3cqw, 16px); }
+.hero .status { color: var(--gold); top: 20%; letter-spacing: 2px; }
+.hero .status.overdue { color: var(--danger); }
+.hero .readout { color: #c4bfb5; bottom: 19%; font-variant-numeric: tabular-nums; }
+#countdown { color: var(--gold); font-size: 18px; }
 .actions {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 10px;
-  margin: 22px 0 8px;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  grid-template-rows: 55px 48px;
+  gap: 12px;
+  margin: clamp(16px, 3svh, 34px) 0 20px;
+}
+.actions .wide { grid-column: 1 / -1; }
+.actions button { background: #1c1e20; min-height: 44px; }
+.actions button.primary { border-color: transparent; background: var(--gold); color: #211c14; font-weight: 600; letter-spacing: 2px; }
+.actions button.primary.wide { font-size: 18px; }
+.actions button.primary:hover { background: #f5d39e; }
+.actions button.danger { border: 0; font-size: 14px; background: none; }
+.booking-line { border-bottom: 1px solid var(--line); padding: 0 10px; }
+.actions small, .booking-line, .lock-hint { color: var(--dim); font-size: 13px; align-self: center; }
+.actions small, .lock-hint { text-align: center; }
+.lock-hint { margin: -6px 0 14px; }
+#btn-scout span { border-left: 1px solid var(--line); margin-left: 9px; padding-left: 9px; font-size: 13px; color: var(--dim); }
+@media (max-width: 740px) {
+  .hero canvas { opacity: .5; height: 76%; }
 }
 button {
   appearance: none;
@@ -156,7 +166,7 @@ button.primary { border-color: var(--fg); }
   color: var(--dim);
 }
 .toolrow button { min-height: 44px; font-size: 14px; padding: 0 16px; }
-.toolrow .toolbtns { display: flex; gap: 10px; }
+.toolrow .toolbtns { display: flex; gap: 10px; flex: none; }
 /* 补昨晚：评分行的窗口内提示 + 弹窗开关 + 日志补录标记 */
 .bf-hint { color: #d8b25a; font-size: 12px; }
 .bf-check {
@@ -191,6 +201,9 @@ dialog .itemlist .row b { color: var(--fg); font-variant-numeric: tabular-nums; 
 
 /* ── 弹窗 ── */
 dialog {
+  margin: auto;
+  max-height: 88dvh;
+  color-scheme: dark;
   background: #161616;
   color: var(--fg);
   border: 1px solid var(--line);
@@ -239,9 +252,37 @@ dialog .cancel { border: none; color: var(--dim); min-height: 36px; font-size: 1
   color: var(--dim);
   font-size: 15px;
 }
-.tabbar .tab.active { color: var(--fg); border-top: 2px solid var(--fg); }
-#app { padding-bottom: 72px; }
-
+.tabbar .tab.active { color: var(--gold); border-top: 2px solid var(--gold); }
+#app { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+@media (min-width: 741px) {
+  .tabbar {
+    position: absolute;
+    width: 100%;
+    height: 60px;
+    top: 0;
+    bottom: auto;
+    padding: 0;
+    justify-content: center;
+    grid-template-columns: repeat(2, 90px);
+    gap: 24px;
+    background: #121416;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .tabbar::before {
+    content: 'CTDP · RSIP';
+    position: absolute;
+    left: 4vw;
+    top: 20px;
+    letter-spacing: 2px;
+    color: var(--gold);
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .tabbar .tab.active { border-top: none; border-bottom: 2px solid var(--gold); }
+  body { padding-top: 60px; }
+  #app { padding-bottom: 24px; }
+}
 button.mini {
   min-height: 30px;
   font-size: 12px;
