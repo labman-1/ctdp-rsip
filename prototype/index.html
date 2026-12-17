@@ -113,24 +113,35 @@ h3{font-size:15px;font-weight:550}
 .kicker{font:12px 'Bahnschrift',sans-serif;letter-spacing:.16em;color:var(--brass);margin-bottom:7px;text-transform:uppercase}
 .sheet{background:#191b1d;border:1px solid var(--line);border-radius:18px;padding:24px;min-width:0}
 .catalog{display:grid;grid-template-columns:minmax(0,1fr) minmax(290px,30%);gap:20px;align-items:start}
+.catalog>.sheet:only-child{grid-column:1/-1}
 .metrics{padding:0 2px 19px;display:flex;align-items:center;gap:24px;color:var(--dust);font-size:13px;border-bottom:1px solid var(--line)}
 .metrics b{margin-left:6px;font-size:17px;color:var(--ink);font-weight:500}
 .metrics .btn{margin-left:auto;min-height:38px;font-size:13px}
 .map{overflow:auto;background:radial-gradient(#89847728 .8px,transparent .9px) center/19px 19px,#17191a;position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:39px 18px;padding:26px 20px;border-radius:14px;border:1px solid #ffffff0e;margin:18px 0}
 .map svg.edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.node{position:relative;background:#202224;border:1px solid #3a3d3f;display:flex;flex-direction:column;gap:10px;align-items:stretch;justify-content:space-between;padding:15px;min-width:0;border-radius:12px;text-align:left}
+.node{position:relative;background:#202224;border:1px solid #3a3d3f;display:grid;container-type:inline-size;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;align-content:start;padding:13px 15px;min-width:0;border-radius:12px;text-align:left}
 .node .row{gap:8px;min-width:0}.node .row .ic{flex-shrink:0}
 .node .ic{color:#c5b195;width:18px;height:18px}
 .node .name{font-size:14px;font-weight:550;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.brief{color:#c3c1b9;line-height:1.55;font-size:13px;overflow-wrap:anywhere;text-align:left;text-wrap:balance}
+.node .brief{grid-row:2;grid-column:1/-1}
 .node .meta{font-size:12px;color:var(--dust);display:flex;align-items:center;gap:7px}
 .meta span:last-child{margin-left:auto}
+@media(min-width:741px){
+  @container (max-width:245px){
+    .node .row,.node .meta{grid-column:1/-1}
+  }
+}
 .node:hover,.node.related{border-color:#807056}
 .node.current{border-color:#e1bc80;background:#302b23;box-shadow:0 0 0 3px #ceb58110}
 .node.current .name,.node.current .ic{color:var(--brass)}
 .hand{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
-.hand .btn{border-style:dashed;color:#cccac4}
+.hand .btn{border-style:dashed;color:#cccac4;padding:12px 15px;flex-direction:column;align-items:flex-start;min-width:0;max-width:100%;overflow-wrap:anywhere;text-align:left}
+.hand .row{max-width:100%}
 .hand .current{color:var(--brass);border-color:var(--rim)}
 .detail{position:sticky;top:18px;gap:19px}
+.catalog>.detail{max-height:calc(100dvh - 36px);overflow:auto}
+.detail .ghost{margin:-8px -8px -8px 0}
 .emblem{width:48px;height:48px;display:grid;place-items:center;color:var(--brass);background:#e4c6910b;border-radius:15px;border:1px solid #dcb06c38}
 .emblem .ic{width:25px;height:25px}
 .detail h2,.detail p,.wbreak{overflow-wrap:anywhere}
@@ -142,7 +153,7 @@ h3{font-size:15px;font-weight:550}
 .detail .requirement{white-space:pre-wrap}
 .decision{flex-direction:column;align-items:flex-start;text-align:left;gap:5px;padding:14px 16px;white-space:normal}
 .decision small{color:#ccc8c0;font-weight:400;line-height:1.6}
-.detail .row button{flex:1}
+.detail>.row button{flex:1}
 .echo{max-width:1010px}
 .paper{display:grid;grid-template-columns:1.08fr 1fr;align-items:start;gap:22px}
 .paper .sheet{padding:28px;gap:20px}
@@ -231,9 +242,9 @@ dialog:focus{outline:none}
   .metrics{gap:14px;flex-wrap:wrap;font-size:13px;padding-bottom:12px}
   .metrics b{margin-left:3px;font-size:15px}.metrics button.btn{width:100%;margin:0}
   .map{display:flex;flex-direction:column;padding:3px;gap:7px;border:none;background:none}
-  .map .node{margin-left:var(--indent);padding:13px;flex-direction:row;align-items:center}
+  .map .node{margin-left:var(--indent);padding:13px;gap:7px}
   .map .node.root:not(:first-of-type){margin-top:13px}
-  .node .meta{gap:6px;flex:none}
+  .node .meta{gap:6px;margin:0}
   .node .meta span:first-child{display:none}
   .node .meta span:last-child{margin-left:3px}
   .paper{grid-template-columns:1fr;gap:16px}
@@ -313,7 +324,7 @@ function dateFor(prev=false){
 }
 const backfill=()=>new Date(now()).getHours()>=4 && new Date(now()).getHours()<12;
 function dateText(key){const [,m,d]=key.split('-');return +m+' 月 '+ +d+' 日 · 星期'+'日一二三四五六'[new Date(key+'T12:00').getDay()]}
-let page='chain', current=0, selected=7, previous=false, toastTimer, lastDay=dateFor(), allowPrevious=backfill();
+let page='chain', current=0, selected=null, previous=false, toastTimer, lastDay=dateFor(), allowPrevious=backfill();
 let accept=null;
 function show(title,content,handler=null){
  accept=handler;
@@ -343,18 +354,18 @@ const phase=c=>c.start!=null?'focus':c.at==null?'idle':now()-c.at<600000?'booked
 const labels={idle:'待触发',focus:'专注中',booked:'预约中',due:'宽限中',late:'待裁决'};
 function record(c,name,props={}){c.log.unshift({name,when:asTime(new Date(now())),...props})}
 const model= [
- ['时光的回响','moon',0,49,'上床前给今天打分，用一句话记下一个事实。'],
- ['夜幕降临 · 预备','clock',0,47,'保持夜间手机禁用模式，23:00 至次日 7:00。'],
- ['革·命的本钱','wave',null,7,'本周至少完成一次锻炼链节点。'],
- ['供时配额 · 手机','phone',2,42,'保持每日屏幕使用限额，耗尽后进入限制模式。'],
- ['闭关修炼','home',0,16,'坐进自习场所的座位并开始学习。','【备注一：今天的洞府，是窗边那张桌子。】\n【备注二：门外的热闹，出关再看。】','入座天'],
- ['赢麻了','star',1,34,'为当天的喜报命名并定级。只收集，不考核。'],
- ['先发制人','sun',0,34,'起床后至洗漱结束前，除闹钟外不使用电子产品。'],
- ['卧榻之侧','bed',7,31,'上床后只允许被动通讯和闹钟。'],
- ['雷厉风行','bolt',7,32,'行走时不使用手机，通话与听音频除外。'],
- ['后发制人','moon',7,31,'晚间洗漱、洗澡或洗衣时不使用手持电子产品。']
+ ['时光的回响','moon',0,49,'睡前评分，记下一件事','上床前给今天打分，用一句话记下一个事实。'],
+ ['夜幕降临 · 预备','clock',0,47,'23:00–7:00 限制手机使用','保持夜间手机禁用模式，23:00 至次日 7:00。'],
+ ['革·命的本钱','wave',null,7,'每周锻炼至少一次','本周至少完成一次锻炼链节点。','周'],
+ ['供时配额 · 手机','phone',2,42,'每日限额用完后限制使用','保持每日屏幕使用限额，耗尽后进入限制模式。'],
+ ['闭关修炼','home',0,16,'在自习场所入座，开始学习','坐进自习场所的座位并开始学习。','入座天'],
+ ['赢麻了','star',1,34,'给今天的喜报命名、定级','为当天的喜报命名并定级。只收集，不考核。'],
+ ['先发制人','sun',0,34,'起床至洗漱结束，禁用电子产品（闹钟除外）','起床后至洗漱结束前，除闹钟外不使用电子产品。'],
+ ['卧榻之侧','bed',7,31,'床上只接收通讯、使用闹钟','上床后只允许被动通讯和闹钟。'],
+ ['雷厉风行','bolt',7,32,'行走禁用手机，通话和音频除外','行走时不使用手机，通话与听音频除外。'],
+ ['后发制人','moon',7,31,'晚间洗漱、洗澡、洗衣时禁用手持设备','晚间洗漱、洗澡或洗衣时不使用手持电子产品。']
 ];
-const policies=model.map(([name,symbol,parent,days,rule,detail='',unit='天'],i)=>({id:i+1,name,symbol,parent,days,rule,detail,unit,base:i===3?'维持每日手机使用限额。':rule,kind:[1,3].includes(i)?'被动':'半被动',level:i===3?2:1,frozen:'',changes:[]}));
+const policies=model.map(([name,symbol,parent,days,brief,rule,unit='天',detail=''],i)=>({id:i+1,name,symbol,parent,days,brief,rule,detail,unit,base:i===3?'维持每日手机使用限额。':rule,kind:[1,3].includes(i)?'被动':'半被动',level:i===3?2:1,frozen:'',changes:[]}));
 const progressText=p=>p.days+' '+esc(p.unit);
 const byId=id=>policies.find(p=>p.id===id);
 const inTree=()=>policies.filter(p=>p.parent!==null);
@@ -375,7 +386,7 @@ function render(){
  tick();
 }
 function navigate(to){
- modal.close();page=to;previous=false;render();window.scrollTo(0,0);
+ modal.close();page=to;selected=null;previous=false;render();window.scrollTo(0,0);
 }
 function demo(){
  show('演示模式',`
@@ -516,10 +527,12 @@ function chainForm(create){
   finish();
  });
 }
+const briefText=p=>p.brief.trim()?'<span class="brief">'+esc(p.brief)+'</span>':'';
 function node(p,depth=0){
- const style=selected===p.id?' current':branch(selected).includes(p.id)?' related':'';
+ const style=selected===p.id?' current':selected&&branch(selected).includes(p.id)?' related':'';
  const status=p.frozen?'封舱':p.kind==='被动'?'在岗':did(p)?'已记':'未记';
  return btn('node:'+p.id,`<span class="row">${icon(p.symbol)}<span class="name">${esc(p.name)}</span></span>
+ ${briefText(p)}
  <span class="meta"><span>Lv.${p.level} · </span>${progressText(p)} <span class="${status==='已记'?'green':p.frozen?'gold':''}">${status}</span></span>`,
  'node'+style+(depth?'':' root'),`id="p${p.id}" style="--indent:${Math.min(depth,3)*21}px" title="${esc(p.name)}"`);
 }
@@ -537,7 +550,7 @@ function drawMap(){
   const el=map.lastElementChild;
   if(!mobile()){
    el.style.gridColumn=col+' / span '+span;el.style.gridRow=row;
-   if(span>1){el.style.width='min(214px,100%)';el.style.justifySelf='center'}
+   if(span>1){el.style.width='min(354px,100%)';el.style.justifySelf='center'}
   }
   for(const kid of children(p.id)){place(kid,col,row+1,depth+1);col+=width(kid.id)}
  }
@@ -549,7 +562,7 @@ function drawMap(){
  if(!inTree().length){map.innerHTML='<small>暂无在树国策</small>';return}
  const rect=map.getBoundingClientRect();
  $('.edges').style.width=map.scrollWidth+'px';
- const branchIds=branch(selected);
+ const branchIds=selected?branch(selected):[];
  const edges=inTree().filter(p=>p.parent).map(p=>{
   const a=$('#p'+p.parent).getBoundingClientRect(),b=$('#p'+p.id).getBoundingClientRect();
   const x=a.left+a.width/2-rect.left,y=a.bottom-rect.top,z=b.left+b.width/2-rect.left,v=b.top-rect.top;
@@ -563,7 +576,7 @@ function detail(p){
  const who=p.parent===null?'手牌':p.parent?'上级 · '+esc(byId(p.parent).name):'独立根';
  const text=kids.length?kids.map(id=>esc(byId(id).name)).join('、'):'没有下级国策';
  return `<aside class="detail sheet stack">
- <div class="split"><div class="emblem">${icon(p.symbol)}</div><span class="gold mono">P${p.id}　Lv.${p.level}</span></div>
+ <div class="split"><div class="emblem">${icon(p.symbol)}</div><div class="row"><span class="gold mono">P${p.id}　Lv.${p.level}</span>${narrow()?'':btn('dismiss',icon('close'),'ghost','aria-label="关闭详情"')}</div></div>
  <div class="stack" style="gap:6px"><h2 id="detail-title">${esc(p.name)}</h2><small>${p.kind} · ${who}</small></div>
  <div class="rule"><h3>执行要求</h3><p class="requirement">${esc(p.rule)}</p></div>
  ${p.detail.trim()?'<p class="memo" aria-label="备注">'+esc(p.detail)+'</p>':''}
@@ -586,8 +599,8 @@ function renderTree(){
  ${btn('settle','今日结算'+icon('right'))}</div>
  <div class="map"></div>
  <h3>手牌 <small>　${hand.length}</small></h3>
- <div class="hand">${hand.map(p=>btn('node:'+p.id,icon(p.symbol)+esc(p.name),'btn'+(selected===p.id?' current':''))).join('')||'<small>暂无手牌</small>'}</div>
- </div>${narrow()?'':detail(byId(selected))}</div></section>`;
+ <div class="hand">${hand.map(p=>btn('node:'+p.id,'<span class="row">'+icon(p.symbol)+esc(p.name)+'</span>'+briefText(p),'btn'+(selected===p.id?' current':''))).join('')||'<small>暂无手牌</small>'}</div>
+ </div>${narrow()||!selected?'':detail(byId(selected))}</div></section>`;
  drawMap();
 }
 function inspect(id){
@@ -597,21 +610,27 @@ function inspect(id){
    accept=null;if(!modal.open)modal.showModal();modal.scrollTop=0;
  }
 }
+function dismissDetail(){
+ const id=selected;
+ selected=null;renderTree();
+ $('[data-do="node:'+id+'"]')?.focus({preventScroll:true});
+}
 function policyForm(create){
  const p=byId(selected);
  show(create?'新建国策':'编辑定义',textField('name','名称','',create?'':p.name)+
  (create?'<label class="field">类型<select id="kind"><option>半被动</option><option>被动</option><option>主动</option></select></label>':'')+
+ textField('brief','简略说明（选填）','显示在国策卡片上，最多 60 字',create?'':p.brief,60)+
  area('rule','执行要求','一句话写清判定标准',create?'':p.rule)+
  area('memo','备注（选填）','仅在详情中显示，支持换行',create?'':p.detail,null)+
  btn('submit',create?'加入手牌':'保存','cta'),()=>{
-  const detail=$('#memo').value;
+  const brief=val('brief'),detail=$('#memo').value;
   const name=val('name'),rule=val('rule');if(!name||!rule)return warn('请填写名称和要求。');
   if(create){
     selected=policies.length+1;
-    policies.push({name,id:selected,symbol:'flag',kind:val('kind'),parent:null,level:1,rule,base:rule,detail,unit:'天',days:0,frozen:'',changes:[]});
+    policies.push({name,id:selected,symbol:'flag',kind:val('kind'),parent:null,level:1,brief,rule,base:rule,detail,unit:'天',days:0,frozen:'',changes:[]});
   }else{
     if(name!==p.name||rule!==p.rule)p.changes.push('编辑前 · '+p.name+' · '+p.rule);
-    p.name=name;p.rule=rule;p.detail=detail;if(p.level===1)p.base=rule;
+    p.name=name;p.brief=brief;p.rule=rule;p.detail=detail;if(p.level===1)p.base=rule;
   }
   finish(create?'已加入手牌':'已更新');
  });
@@ -786,6 +805,7 @@ function doAction(action){
  }
  if(op==='done'&&ph==='focus'){c.start=null;c.length++;record(c,'完成 · 主链 +1',{done:true});return render()}
  if(op==='node')return inspect(+arg);
+ if(op==='dismiss')return dismissDetail();
  if(op==='view'){if(!narrow())modal.close();return inspect(+arg)}
  if(op==='newpolicy'||op==='edit')return policyForm(op==='newpolicy');
  if(op==='settle')return navigate('echo');
@@ -812,12 +832,24 @@ document.addEventListener('click',e=>{
  if(b?.dataset.do==='done'&&e.detail>1)return;
  if(b&&!b.disabled)doAction(b.dataset.do);
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#pick')){hidePick();$('#choose').focus()}});
+document.addEventListener('keydown',e=>{
+ if(e.key!=='Escape'||modal.open)return;
+ if($('#pick')){hidePick();$('#choose').focus()}
+ else if($('.catalog>.detail'))dismissDetail();
+});
 modal.addEventListener('click',e=>{
  const r=modal.getBoundingClientRect();
  if(e.target===modal&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))modal.close();
 });
-modal.addEventListener('close',()=>{if(page==='tree'&&$('.catalog'))renderTree();if(page==='chain')tick()});
+modal.addEventListener('close',()=>{
+ if(modal.open)return;
+ modal.replaceChildren();
+ if(page==='tree'&&$('.catalog')){
+  if(narrow())selected=null;
+  renderTree();
+ }
+ if(page==='chain')tick();
+});
 window.addEventListener('focus',tick);
 let pending;
 window.addEventListener('resize',()=>{cancelAnimationFrame(pending);pending=requestAnimationFrame(()=>{if(page==='chain')terrain();if(page==='tree')renderTree()})});
