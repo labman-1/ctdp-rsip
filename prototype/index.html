@@ -191,6 +191,16 @@ label.check{display:flex;align-items:center;gap:12px;border-bottom:1px solid #ff
 .check small{margin-left:auto;white-space:nowrap;font-size:12px}
 .check:has(:checked){color:var(--green)}
 .check:has(:disabled){cursor:default}
+.review{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;border-bottom:1px solid #ffffff10}
+.review label.check{border:none}
+.review input:disabled:checked{opacity:.65}
+.review small:empty{display:none}
+.review button{font-size:12px;color:var(--dust);gap:5px;min-height:42px;align-self:center;padding:0 4px}
+.review button:hover,.review button[aria-expanded=true]{color:var(--brass)}
+.review button .ic{height:14px;width:14px}
+.review button[aria-expanded=true] .ic{transform:rotate(180deg)}
+.review p{grid-column:1/-1;padding:0 6px 12px 33px;color:#c3c1b9;font-size:13px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+#saved{text-align:center}
 details summary{color:var(--dust);font-size:14px;line-height:1.6;padding:6px 0}
 details[open] summary{margin-bottom:8px}
 .savebar{padding:20px 0;flex-wrap:wrap}
@@ -366,7 +376,13 @@ const model= [
  ['后发制人','moon',7,31,'晚间洗漱、洗澡、洗衣时禁用手持设备','晚间洗漱、洗澡或洗衣时不使用手持电子产品。']
 ];
 const policies=model.map(([name,symbol,parent,days,brief,rule,unit='天',detail=''],i)=>({id:i+1,name,symbol,parent,days,brief,rule,detail,unit,base:i===3?'维持每日手机使用限额。':rule,kind:[1,3].includes(i)?'被动':'半被动',level:i===3?2:1,frozen:'',changes:[]}));
-const progressText=p=>p.days+' '+esc(p.unit);
+// 进度按日累计。旧单位里的动作放在标签里，目标周期不改变计数口径。
+const progressText=p=>p.days+' 天';
+function progressLabel(p){
+ if(p.kind==='被动')return '累计在岗';
+ const action=p.unit.trim().match(/^(.+)天$/)?.[1];
+ return '累计'+(action||'执行');
+}
 const byId=id=>policies.find(p=>p.id===id);
 const inTree=()=>policies.filter(p=>p.parent!==null);
 const needs=p=>p.parent!==null&&!p.frozen&&p.kind!=='被动';
@@ -580,7 +596,7 @@ function detail(p){
  <div class="stack" style="gap:6px"><h2 id="detail-title">${esc(p.name)}</h2><small>${p.kind} · ${who}</small></div>
  <div class="rule"><h3>执行要求</h3><p class="requirement">${esc(p.rule)}</p></div>
  ${p.detail.trim()?'<p class="memo" aria-label="备注">'+esc(p.detail)+'</p>':''}
- <div class="split rule"><span class="sub">内化进度</span><strong>${progressText(p)}</strong></div>
+ <div class="split rule"><span class="sub">${esc(progressLabel(p))}</span><strong>${progressText(p)}</strong></div>
  ${p.parent!==null?'<div class="rule"><h3>连坐范围 · 下级 '+kids.length+' 条</h3><p>'+text+'</p></div>':''}
  ${p.changes.length?'<details><summary>变更记录</summary><p>'+p.changes.map(esc).join('<br>')+'</p></details>':''}
  ${p.frozen?'<div class="rule desc">封舱 · '+esc(p.frozen)+'</div>':''}
@@ -688,15 +704,26 @@ function policyAction(op){
   show('启封 · '+p.name,'<p class="desc">恢复这条国策的执行要求。</p>'+btn('submit','确认启封','cta'),()=>{p.frozen='';finish('已启封')});
  }
 }
+// 预览和保存使用同一组待记国策。定级联动不改写用户的手动勾选。
+function echoPlan(d,stored){
+ const incomplete=d.score===null&&!!(d.note||d.win||d.tier);
+ const changed=d.score!==null&&['score','note','win','tier'].some(k=>d[k]!==stored[k]);
+ const ids=new Set(d.done);
+ const linked=changed&&!!d.tier&&!ids.has(6);
+ if(linked)ids.add(6);
+ return {changed,incomplete,ids,linked,added:ids.size-stored.done.length};
+}
 function renderEcho(){
- const key=dateFor(previous),stored=journal(key),d=drafts.get(key)??{...stored,done:[...stored.done],touched:false};
+ const key=dateFor(previous),stored=journal(key),d=drafts.get(key)??{...stored,done:[...stored.done]};
  drafts.set(key,d);
  const pool=inTree().filter(needs),rest=children(null).filter(p=>p.kind!=='被动'),ice=inTree().filter(p=>p.frozen&&p.kind!=='被动');
  function checks(list){
   return list.map(p=>{
-   const locked=stored.done.includes(p.id);
-   return `<label class="check"><input type="checkbox" data-check="${p.id}" ${d.done.includes(p.id)?'checked':''} ${locked?'disabled':''}>
-   <span class="wbreak">${esc(p.name)}</span><small>${locked?'已记录':progressText(p)}</small></label>`;
+   return `<div class="review">
+   <label class="check"><input type="checkbox" data-check="${p.id}">
+   <span class="wbreak">${esc(p.name)}</span><small></small></label>
+   ${btn('requirement:'+p.id,'要求'+icon('down'),'','aria-expanded="false" aria-controls="rule-'+p.id+'" aria-label="'+esc(p.name)+'的执行要求"')}
+   <p id="rule-${p.id}" hidden>${esc(p.rule)}</p></div>`;
   }).join('');
  }
  const readOnly=previous&&stored.score!==null;
@@ -723,19 +750,35 @@ function renderEcho(){
  <div class="stack rule">
  ${textField('win','赢麻了 · 最大喜报（选填）','给这一天起个名字',d.win,60)}
  <div class="tiers">${types.map((t,i)=>btn('tier:'+i,t,t===d.tier?'selected':'','aria-pressed="'+(t===d.tier)+'" '+(readOnly?'disabled':''))).join('')}</div>
- <small>${readOnly?'昨晚已有评分，可继续补记执行。':'定级后联动记录「'+esc(byId(6).name)+'」，也可以跳过。'}</small>
+ <small>${readOnly?'昨晚已有评分，可继续补记执行。':'选好等级后，保存评分会一并记录「'+esc(byId(6).name)+'」。'}</small>
  </div></div>
  <div class="sheet stack">
  <div class="split"><h2>${previous?'补昨晚':'睡前巡逻'}</h2><span id="progress" class="mono gold"></span></div>
- <div><p class="sub">逐项勾选已做到的国策，未勾选的保持未记录。</p>${checks(pool)}</div>
+ <div><p class="sub">只勾选已做到的，留空不作判定。</p>${checks(pool)}</div>
  ${rest.length?'<details><summary>手牌 · 可选记录　'+rest.length+'</summary>'+checks(rest)+'</details>':''}
  ${ice.length?'<details><summary>舱内 · 无结算义务　'+ice.length+'</summary>'+checks(ice)+'</details>':''}
  <div class="stack rule">
- ${btn('save',icon('check')+(previous?'保存昨晚记录':'保存今日记录'),'cta full')}
- <small id="saved">评分和国策可分开保存。已保存的记录保留在本次演示中。</small></div>
+ ${btn('save',icon('check')+'<span></span>','cta full')}
+ <small id="saved" role="status"></small></div>
  </div></div></section>`;
  if(readOnly){$('#note').disabled=true;$('#win').disabled=true}
- const update=()=>$('#progress').textContent=pool.filter(p=>d.done.includes(p.id)).length+' / '+pool.length;
+ const saveButton=$('[data-do="save"]');
+ const update=()=>{
+   const {changed,incomplete,ids,linked,added}=echoPlan(d,stored);
+   $('#progress').textContent=pool.filter(p=>ids.has(p.id)).length+' / '+pool.length;
+   for(const el of $$('[data-check]')){
+     const id=+el.dataset.check,locked=stored.done.includes(id),auto=linked&&id===6;
+     el.checked=ids.has(id);
+     el.disabled=locked||auto;
+     el.parentElement.querySelector('small').textContent=locked?'已记录':auto?'随评分':'';
+   }
+   const pending=[changed?(stored.score===null?'评分':'修正评分'):'',added?added+' 条国策':''].filter(Boolean);
+   saveButton.disabled=!pending.length;
+   saveButton.querySelector('span').textContent=incomplete&&added?'仅保存国策（'+added+' 条）':previous?'保存昨晚记录':'保存今日记录';
+   $('#saved').textContent=incomplete?(added?'尚未评分，文字和定级会留在本页。':'选好分数后即可保存评分。'):
+    pending.length?'待保存 · '+pending.join('、'):
+    stored.score!==null||stored.done.length?'已保存到本次演示，刷新后还原。':'评分和国策可以分开保存。';
+ };
  const slider=$('#score');
  function drawScore(){
    const empty=d.score===null;
@@ -745,10 +788,19 @@ function renderEcho(){
    slider.setAttribute('aria-valuetext',empty?'尚未评分':d.score.toFixed(1)+' 分');
    for(const mark of $$('.marks button'))mark.setAttribute('aria-pressed',String(d.score===+mark.dataset.value));
  }
- const score=()=>{d.score=+slider.value;d.touched=true;drawScore()};
+ const score=()=>{d.score=+slider.value;drawScore();update()};
  slider.oninput=score;slider.onclick=score;drawScore();
- $('#note').oninput=()=>{d.note=$('#note').value;d.touched=!!(d.note||d.win||d.tier||d.score!==null)};
- $('#win').oninput=()=>{d.win=$('#win').value;d.touched=!!(d.note||d.win||d.tier||d.score!==null)};
+ $('#note').oninput=()=>{d.note=$('#note').value;update()};
+ $('#win').oninput=()=>{d.win=$('#win').value;update()};
+ $$('.tiers button').forEach((el,i)=>el.onclick=e=>{
+   e.stopPropagation();
+   d.tier=d.tier===types[i]?'':types[i];
+   $$('.tiers button').forEach((b,j)=>{
+     b.classList.toggle('selected',d.tier===types[j]);
+     b.setAttribute('aria-pressed',String(d.tier===types[j]));
+   });
+   update();
+ });
  $$('[data-check]').forEach(el=>el.onchange=()=>{
    d.done=el.checked?[...d.done,+el.dataset.check]:d.done.filter(id=>id!==+el.dataset.check);update();
  });
@@ -758,18 +810,18 @@ const scores=[];
 function saveEcho(){
  const key=dateFor(previous),d=drafts.get(key),old=journal(key);
  if(!d||previous&&!backfill())return toast('日期或补录窗口已变化');
- if(d.touched&&d.score===null)return toast('请先选定分数，或清空评分内容只记录国策');
+ const {changed,incomplete,ids,added}=echoPlan(d,old);
+ if(!changed&&!added)return;
  const save=()=>{
    if(key!==dateFor(previous)||previous&&!backfill()){finish('日期或补录窗口已变化，请重新核对日期');return}
-   const ids=new Set(d.done);
-   if(d.touched&&d.tier)ids.add(6);
-   if(!d.touched&&ids.size===old.done.length)return toast('暂无新增记录');
    ids.forEach(id=>{if(!old.done.includes(id)&&byId(id).counted!==key)byId(id).days++});
-   diary.set(key,{score:d.score,note:d.note,win:d.win,tier:d.tier,done:[...ids]});
-   if(d.touched)scores.unshift({key,score:d.score,note:d.note,tier:d.tier,win:d.win,previous});
-   drafts.delete(key);modal.close();render();toast(previous?'已补记昨晚':'已保存本次记录');
+   const rating=changed?d:old;
+   diary.set(key,{score:rating.score,note:rating.note,win:rating.win,tier:rating.tier,done:[...ids]});
+   if(changed)scores.unshift({key,score:d.score,note:d.note,tier:d.tier,win:d.win,previous});
+   if(!incomplete)drafts.delete(key);
+   modal.close();render();toast(incomplete?'国策已记录，评分草稿已保留':previous?'已补记昨晚':'已保存本次记录');
  };
- if(old.score!==null&&d.touched)return show('修正今日评分','<p class="desc">原评分 '+old.score.toFixed(1)+' 将保留在日志，今日以本次记录为准。</p>'+btn('submit','确认修正','cta'),save);
+ if(old.score!==null&&changed)return show('修正今日评分','<p class="desc">原评分 '+old.score.toFixed(1)+' 将保留在日志，今日以本次记录为准。</p>'+btn('submit','确认修正','cta'),save);
  save();
 }
 function doAction(action){
@@ -815,11 +867,11 @@ function doAction(action){
    $('#score').dispatchEvent(new Event('input'));
    return;
  }
- if(op==='tier'){
-   const d=drafts.get(dateFor(previous));
-   d.tier=d.tier===types[+arg]?'':types[+arg];
-   d.touched=!!(d.note||d.win||d.tier||d.score!==null);
-   return renderEcho();
+ if(op==='requirement'){
+   const rule=$('#rule-'+arg);
+   rule.hidden=!rule.hidden;
+   $('[data-do="requirement:'+arg+'"]').setAttribute('aria-expanded',String(!rule.hidden));
+   return;
  }
  if(op==='save')return saveEcho();
  if(op==='diary')return show('评分日志','<div>'+(scores.map(s=>`<div class="logline"><time>${s.key.slice(5)}${s.previous?' 补':''}</time><div><b class="gold">${s.score.toFixed(1)}</b>　${esc(s.note)}<br><small>${esc(s.tier)} ${esc(s.win)}</small></div></div>`).join('')||'<small>本次演示还没有评分记录</small>')+'</div>');
