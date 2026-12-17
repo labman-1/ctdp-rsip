@@ -242,50 +242,6 @@ dialog .cancel { border: none; color: var(--dim); min-height: 36px; font-size: 1
 .tabbar .tab.active { color: var(--fg); border-top: 2px solid var(--fg); }
 #app { padding-bottom: 72px; }
 
-/* ── 国策视图 ── */
-.policy-section { margin-top: 20px; }
-.section-title {
-  color: var(--dim);
-  font-size: 13px;
-  padding: 8px 2px;
-  border-top: 1px solid var(--line);
-}
-.policy-card {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 10px 12px;
-  margin: 8px 0;
-  position: relative;
-  cursor: pointer; /* 整卡可点进详情——卡片为纯陈列，动作全在详情弹窗 */
-}
-.policy-card.inhand { border-style: dashed; opacity: 0.85; }
-.policy-main { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
-.policy-name { font-size: 15px; font-weight: 600; }
-.policy-tags { display: flex; gap: 6px; flex-wrap: wrap; }
-.tag {
-  font-size: 11px;
-  color: var(--dim);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 1px 6px;
-}
-.tag.done { color: #7aa87a; border-color: #2c3a2c; }
-.tag.todo { color: var(--danger); border-color: #3a2626; }
-.tag.kind-passive { color: #7a9aa8; border-color: #2c353a; }
-.policy-brief { color: var(--dim); font-size: 12px; margin-top: 4px; }
-
-/* ── 状态条：每晚巡逻的全部 UI（一行总账）── */
-.status-strip {
-  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-  padding: 12px 2px; border-bottom: 1px solid var(--line);
-}
-.stat { font-size: 12px; color: var(--dim); white-space: nowrap; }
-.stat b { font-size: 15px; color: var(--fg); font-weight: 600; }
-.stat-click { background: none; border: none; font-family: inherit; padding: 0; cursor: pointer; }
-.stat-done b { color: #7aa87a; }        /* 7/7 亮起——每晚的终点信号 */
-.stat-warn b { color: var(--danger); }  /* 舱内逾期警示 */
-.fz-block { border: 1px dashed var(--line); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0; }
-.fz-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; font-size: 13px; }
 button.mini {
   min-height: 30px;
   font-size: 12px;
@@ -308,20 +264,6 @@ button.mini {
 .pick-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-len { font-size: 16px; color: var(--fg); font-weight: 600; min-width: 20px; text-align: right; }
 .pick-st { font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; }
-
-/* ── 树形渲染：森林组框（框=连坐域）+ 框内缩进辅线 ── */
-.tree-root { margin: 12px 0; border: 1px solid #333; border-radius: var(--radius); padding: 10px; background: #141414; }
-.tree-branch { margin-left: 10px; padding-left: 16px; border-left: 1px solid var(--line); }
-.tree-branch > .policy-card { position: relative; border-color: transparent; background: none; }
-.tree-branch > .policy-card:hover { border-color: var(--line); }
-.tree-branch > .policy-card::before {
-  content: '';
-  position: absolute;
-  left: -17px;
-  top: 22px;
-  width: 16px; height: 1px;
-  background: var(--line);
-}
 
 /* 原位下拉容器（锚定顶栏，模态改下拉——高频导航不配打断式弹窗） */
 .chain-drop {

@@ -1,0 +1,223 @@
+/* 国策面板和管理弹窗共用配色，链页和预约控件保持独立。 */
+#app:has(.policy-page) {
+  max-width: 1256px;
+  padding: max(28px, env(safe-area-inset-top)) clamp(16px, 3vw, 32px) calc(76px + env(safe-area-inset-bottom));
+}
+.policy-page, .policy-dialog {
+  --fg: #f5f0e5;
+  --dim: #b5b3ad;
+  --line: #373a3d;
+  --gold: #e9c48b;
+  --danger: #ed9e90;
+  color: var(--fg);
+  color-scheme: dark;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+:is(.policy-page, .policy-dialog) :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.policy-header, .status-strip, .fz-row, .detail-title, .policy-detail .progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.policy-header { margin-bottom: 24px; }
+.policy-header > div { margin-right: auto; }
+.policy-header span, .detail-title { font-size: 12px; color: var(--gold); letter-spacing: .15em; }
+.policy-header h1 { font-size: 28px; margin-top: 5px; }
+.policy-header button, .policy-actions button, #btn-settle {
+  min-height: 44px;
+  font-size: 14px;
+  padding: 0 16px;
+}
+#btn-new-policy, .policy-actions [data-act=join], .policy-dialog [data-act=ok]:enabled {
+  background: var(--gold);
+  color: #211c14;
+  font-weight: 600;
+}
+.policy-layout { display: flex; gap: 18px; align-items: start; }
+.policy-board, .policy-detail, dialog.policy-dialog {
+  min-width: 0;
+  background: #191b1d;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: clamp(16px, 1.8vw, 24px);
+}
+.policy-board { flex: 1; }
+.status-strip {
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--dim);
+  gap: clamp(12px, 2vw, 24px);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 16px;
+}
+.stat { white-space: nowrap; }
+.stat b { font-size: 17px; margin-left: 3px; font-weight: 500; color: var(--fg); }
+.stat-click { border: 0; font-size: inherit; min-height: 38px; color: inherit; }
+.stat-done b, .policy-meta .done { color: #a6c7af; }
+.stat-warn b { color: var(--danger); }
+#btn-settle { margin-left: auto; min-height: 40px; font-size: 13px; border-color: #62543e; color: var(--gold); }
+.policy-board h2, .section-title { font-size: 15px; font-weight: 550; }
+.fz-block { padding: 14px; border: 1px dashed #826946; border-radius: 12px; margin: 16px 0; }
+.fz-row { margin-top: 8px; justify-content: space-between; font-size: 13px; }
+.fz-row button { flex: none; }
+
+.forest, .policy-hand {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px 0;
+  margin: 18px 0;
+}
+.forest {
+  grid-template-columns: repeat(var(--columns), minmax(154px, 1fr));
+  overflow-x: auto;
+  --edge: #656769;
+  --arm: 15px;
+  padding: 20px 10px;
+  background: radial-gradient(#89847728 .8px, transparent 1px) center / 19px 19px, #16181a;
+  border-radius: 14px;
+  border: 1px solid #ffffff0d;
+}
+.policy-hand { gap: 14px; margin: 12px 0 0; }
+.policy-hand .empty { grid-column: 1/-1; }
+.subtree {
+  grid-column: span var(--leaves);
+  flex: var(--leaves) 1 0;
+  min-width: 0;
+  position: relative;
+}
+.subtrees { display: flex; padding-top: var(--arm); position: relative; }
+.subtrees > .subtree { padding-top: var(--arm); }
+.subtrees::before, .subtrees > .subtree::before, .subtrees > .subtree::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: var(--arm);
+  border-left: 1px solid var(--edge);
+}
+.subtrees > .subtree::after { left: 0; right: 0; border: 0; border-top: 1px solid var(--edge); }
+.subtrees > .subtree:first-child::after { left: 50%; }
+.subtrees > .subtree:last-child::after { right: 50%; }
+.subtree:has(> [aria-expanded=true]) > .subtrees { --edge: #b59460; }
+
+.policy-card {
+  display: block;
+  width: min(354px, calc(100% - 16px));
+  margin: 0 auto;
+  background: #202224;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border-color: #3a3d3f;
+  text-align: left;
+}
+.policy-card.inhand { width: 100%; border-style: dashed; background: transparent; }
+.policy-card:hover { border-color: #807056; }
+.policy-card[aria-expanded=true] { border-color: var(--gold); background: #302b23; }
+.policy-card[aria-expanded=true] .policy-name { color: var(--gold); }
+.policy-main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; justify-content: space-between; }
+.policy-name { display: flex; gap: 9px; align-items: center; font-size: 15px; font-weight: 600; min-width: 0; }
+.policy-name i {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border: 1px solid var(--gold);
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+.subtrees .policy-name i { border-radius: 50%; border-color: #c5b195; }
+.policy-meta { color: var(--dim); font-size: 12px; }
+.policy-meta span { margin-left: 5px; }
+.policy-brief { display: block; color: #c3c1b9; line-height: 1.6; margin-top: 7px; font-size: 13px; text-wrap: balance; }
+aside.policy-detail {
+  position: sticky;
+  top: 16px;
+  flex: 0 0 max(30%, 286px);
+  max-height: calc(100dvh - 92px - env(safe-area-inset-bottom));
+  overflow: auto;
+}
+.detail-title { justify-content: space-between; margin: -4px 0 12px; }
+.detail-title button { color: var(--dim); font-size: 22px; width: 36px; min-height: 36px; border: none; }
+.policy-detail h3, .policy-dialog h3 { margin-bottom: 7px; font-size: 20px; }
+.policy-detail .hint, .policy-dialog .hint { color: var(--dim); font-size: 13px; line-height: 1.7; margin-bottom: 16px; }
+.policy-detail .detail-block { color: #d1cdc4; font-size: 14px; line-height: 1.75; margin: 16px 0; padding-top: 15px; }
+.policy-detail .detail-block b { display: block; margin-bottom: 5px; color: var(--dim); font-size: 13px; font-weight: 400; }
+.policy-detail .requirement { white-space: pre-wrap; }
+.detail-deco { border-left: 2px solid #73624b; padding-left: 12px; color: #c1bcb2; font-size: 14px; line-height: 1.8; white-space: pre-wrap; }
+.policy-detail .progress { justify-content: space-between; color: var(--dim); }
+.policy-detail .progress strong { color: var(--fg); font-size: 16px; }
+.policy-actions { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; margin-top: 18px; }
+.policy-actions button { font-size: 13px; padding: 0 6px; }
+.policy-actions button:nth-child(n+3) { grid-column: 1/-1; }
+.policy-actions button.danger, .policy-decision button.danger { border-color: #68443d; background: #ed9e9009; }
+
+dialog.policy-dialog {
+  width: min(94vw, 448px);
+  margin: auto;
+  max-height: 88dvh;
+  overscroll-behavior: contain;
+}
+.policy-dialog::backdrop { background: #050607ba; backdrop-filter: blur(4px); }
+.policy-dialog .form label { display: grid; gap: 6px; color: var(--dim); font-size: 13px; }
+.policy-dialog .form :is(label,input,select,textarea) { max-width: 100%; width: 100%; min-width: 0; }
+.policy-dialog .form { grid-template-columns: minmax(0, 1fr); }
+.policy-dialog input { accent-color: var(--gold); }
+.policy-dialog .dlg-actions button { font-size: 14px; }
+.policy-decision p { color: var(--gold); font-size: 14px; line-height: 1.7; }
+.policy-decision button:not(.cancel) { text-align: left; padding: 15px; }
+.policy-decision small { display: block; color: var(--dim); margin-top: 5px; font-size: 13px; line-height: 1.6; }
+.policy-detail summary, .policy-dialog summary { cursor: pointer; }
+.settle-item { position: relative; border-bottom: 1px solid var(--line); font-size: 14px; }
+.settle-item label {
+  display: flex;
+  align-items: center;
+  margin-right: 62px;
+  gap: 10px;
+  min-height: 48px;
+  padding-block: 7px;
+  cursor: pointer;
+}
+.settle-item label:has(:checked) { color: #a6c7af; }
+.settle-item input { width: 17px; height: 17px; flex: none; }
+.settle-item small { margin-left: auto; white-space: nowrap; color: var(--dim); }
+.settle-item summary { position: absolute; top: 0; right: 0; line-height: 48px; width: 54px; text-align: right; font-size: 12px; color: var(--dim); }
+.settle-item details[open] summary { color: var(--gold); }
+.settle-rule, .optional-group p { font-size: 13px; line-height: 1.75; color: #c3c1b9; white-space: pre-wrap; padding: 0 8px 12px 27px; }
+.optional-group > summary { color: var(--dim); font-size: 14px; line-height: 44px; }
+.optional-group p { padding-left: 0; }
+
+@media (max-width: 1060px) {
+  .policy-card { padding: 11px; width: calc(100% - 10px); }
+  .policy-layout { gap: 12px; }
+  .forest { padding-inline: 5px; }
+}
+@media (max-width: 930px) {
+  .policy-layout { display: block; }
+  aside.policy-detail { position: static; margin-top: 12px; max-height: none; }
+}
+@media (max-width: 740px) {
+  .policy-header { gap: 8px; margin-bottom: 16px; }
+  .policy-header button { font-size: 13px; padding: 0 10px; }
+  .policy-header h1 { font-size: 24px; }
+  .status-strip { gap: 6px 12px; }
+  .stat b { margin-left: 0; font-size: 15px; }
+  #btn-settle { width: 100%; }
+  .policy-hand { grid-template-columns: 1fr; }
+}
+@media (max-width: 380px) {
+  .status-strip { font-size: 12px; gap: 6px 9px; }
+  .policy-board { padding: 12px; }
+}
+
+@media (max-width: 740px) {
+  .forest { grid-template-columns: minmax(0,1fr); padding: 0; overflow: visible; background: none; border: none; gap: 18px; }
+  .forest .subtree { grid-column: auto; padding-top: 0; }
+  .forest .subtrees { display: grid; margin-left: 9px; padding: 9px 0 0 14px; gap: 9px; }
+  .forest .subtrees::before { display: none; }
+  .forest .subtrees > .subtree::before { top: -9px; left: -14px; width: 14px; height: 34px; border-bottom: 1px solid var(--edge); }
+  .forest .subtrees > .subtree::after { left: -14px; top: 25px; right: auto; height: calc(100% - 25px); border: 0; border-left: 1px solid var(--edge); }
+  .forest .subtrees > .subtree:last-child::after { display: none; }
+  .forest .policy-card { width: 100%; }
+  .forest .subtrees .subtrees .subtrees .subtrees { margin-left: 0; padding-left: 0; }
+  .forest .subtrees .subtrees .subtrees .subtrees > .subtree::before, .forest .subtrees .subtrees .subtrees .subtrees > .subtree::after { display: none; }
+}

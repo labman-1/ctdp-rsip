@@ -2,7 +2,8 @@
 // 统一走 wireLifecycle（Esc 兜底，见 dialogs.ts）。
 
 import type { AppState, PolicyDef, PolicyKind } from '../types';
-import { policyView, collapseList, backfillCandidates, unitLabel, type PolicyView } from '../logic/policy';
+import { policyView, collapseList, backfillCandidates, baseRequirement, type PolicyView } from '../logic/policy';
+import { policyProgress, kindNames, escapePolicyText as esc2 } from './policyPresentation';
 import { wireLifecycle } from './lifecycle';
 
 function el(html: string): HTMLDialogElement {
@@ -12,6 +13,7 @@ function el(html: string): HTMLDialogElement {
 }
 
 function show(dlg: HTMLDialogElement): void {
+  dlg.classList.add('policy-dialog');
   document.body.appendChild(dlg);
   dlg.showModal();
 }
@@ -30,10 +32,10 @@ export function openNewPolicyDialog(): Promise<Omit<PolicyDef, 'createdAt'> | nu
             <option value="semi" selected>半被动型（锚定必然事件，如"躺上床后…"）</option>
             <option value="active">主动型（to-do 式，慎用）</option>
           </select>
-          <input id="np-unit" placeholder="凭证单位（可选：晚/节点/入座天…缺省按类型=天或次）" maxlength="6" />
-          <textarea id="np-req" placeholder="要求全文（判定标准一句话说清）"></textarea>
-          <input id="np-brief" placeholder="卡片要点（可选，列表显示）" maxlength="60" />
-          <textarea id="np-detail" placeholder="详情装饰（可选：注脚/emoji/图片URL——只存 URL 不存图片本体）"></textarea>
+          <label>简略说明（选填）<input id="np-brief" placeholder="显示在卡片上，最多 60 字" maxlength="60" /></label>
+          <label>执行要求<textarea id="np-req" placeholder="写清判定标准"></textarea></label>
+          <label>备注（选填）<textarea id="np-detail" placeholder="只在详情中显示，支持换行和图片链接"></textarea></label>
+          <label>凭证单位（选填）<input id="np-unit" placeholder="如天、晚、次" maxlength="6" /></label>
         </div>
         <div class="dlg-actions">
           <button data-act="ok">入手牌</button>
@@ -70,50 +72,49 @@ export function openNewPolicyDialog(): Promise<Omit<PolicyDef, 'createdAt'> | nu
 export function openSettleDialog(s: AppState): Promise<{ today: string[]; yesterday: string[]; frozen: string[] } | null> {
   return new Promise((resolve) => {
     const v = policyView(s);
-    const ids = Object.keys(s.policies).filter((id) => {
-      const def = s.policies[id];
-      return def.kind !== 'passive' && v.nodes[id]?.frozenSince == null;
-    });
-    const rows = ids.map((id) => {
-      const def = s.policies[id];
-      const n = v.nodes[id];
-      return `<label class="settle-row">
-        <input type="checkbox" data-id="${id}" ${n?.doneToday ? 'checked' : ''} />
-        <span>${esc2(def.name)}${n?.alive ? '' : '（手牌）'} · ${n?.daysTotal ?? 0}${unitLabel(def)}</span>
-      </label>`;
-    }).join('');
-    const bfIds = backfillCandidates(s);
-    const bfBlock = bfIds.length > 0 ? `
-      <div class="settle-bf">
-        <div class="bf-hint">补昨晚 · 昨日漏结算（中午 12 点前可补）</div>
-        ${bfIds.map((id) => `<label class="settle-row">
-          <input type="checkbox" data-bfid="${id}" />
-          <span>${esc2(s.policies[id].name)}</span>
-        </label>`).join('')}
-      </div>` : '';
-    const fzIds = v.frozen.filter((id) => s.policies[id].kind !== 'passive');
-    const fzBlock = v.frozen.length > 0 ? `
-      <div class="settle-bf">
-        <div class="bf-hint">舱内 · 无结算义务${v.freezeOverdue.length > 0 ? ` · <b>已过预期期限：${esc2(v.freezeOverdue.map((i) => s.policies[i]?.name ?? i).join('、'))}</b>` : ''}</div>
-        ${fzIds.map((id) => `<label class="settle-row">
-          <input type="checkbox" data-fid="${id}" />
-          <span>${esc2(s.policies[id].name)} — 今日已执行（记凭证计天，兼作启封门槛）</span>
-        </label>`).join('')}
-      </div>` : '';
+    const eligible = Object.keys(s.policies).filter(id => v.nodes[id].kind !== 'passive');
+    const active = eligible.filter(id => v.nodes[id].alive && v.nodes[id].frozenSince === null);
+    const hand = eligible.filter(id => !v.nodes[id].alive);
+    const frozen = eligible.filter(id => v.nodes[id].frozenSince !== null);
+    const yesterday = backfillCandidates(s);
+    function rows(ids: string[], attr: 'id' | 'fid' | 'bfid') {
+      return ids.map(id => {
+        const def = s.policies[id];
+        const done = attr !== 'bfid' && v.nodes[id].doneToday;
+        return `<div class="settle-item">
+          <label><input type="checkbox" data-${attr}="${esc2(id)}" ${done ? 'checked disabled' : ''}>
+            <span>${esc2(def.name)}</span>${done ? '<small>已记录</small>' : ''}</label>
+          <details><summary aria-label="${esc2(def.name)}的执行要求">要求</summary>
+            <div class="settle-rule">${esc2(def.requirement)}</div>
+          </details>
+        </div>`;
+      }).join('');
+    }
     const dlg = el(`
-      <dialog>
-        <h3>今日结算（睡前巡逻）</h3>
-        <div class="hint">勾选今天做到了的国策。手牌期的执行同样计入内化天数；被动型不参与（存续自动计）；舱内无义务（执行另记）。</div>
-        <div class="settle-list">${rows || '<div class="empty">（没有需要每日结算的国策——被动型在树即自动累计）</div>'}</div>
-        ${fzBlock}
-        ${bfBlock}
+      <dialog class="settle-dialog">
+        <h3>今日结算</h3>
+        <div class="hint">只勾选已做到的，留空不作判定。被动国策自动计天。</div>
+        ${rows(active, 'id') || '<div class="empty">今天没有需要结算的在树国策。</div>'}
+        ${hand.length ? `<details class="optional-group"><summary>手牌 · 可选记录　${hand.length}</summary>${rows(hand,'id')}</details>` : ''}
+        ${v.frozen.length ? `<details class="optional-group" ${v.freezeOverdue.length ? 'open' : ''}>
+          <summary>舱内 · 无结算义务　${v.frozen.length}</summary>
+          ${v.freezeOverdue.length ? '<p>已过预期期限　'+esc2(v.freezeOverdue.map(id => s.policies[id].name).join('、'))+'</p>' : ''}
+          ${frozen.length ? '<p>可记录今日执行，作为启封凭证。</p>' : ''}
+          ${rows(frozen,'fid')}</details>` : ''}
+        ${yesterday.length ? `<details class="optional-group"><summary>补昨晚 · 中午 12 点前</summary>${rows(yesterday,'bfid')}</details>` : ''}
         <div class="dlg-actions">
-          <button data-act="ok">记下</button>
+          <button data-act="ok" disabled>保存记录</button>
           <button class="cancel" data-act="cancel">取消</button>
         </div>
       </dialog>`);
 
     const finish = wireLifecycle<{ today: string[]; yesterday: string[]; frozen: string[] } | null>(dlg, resolve);
+    const save = dlg.querySelector<HTMLButtonElement>('[data-act="ok"]')!;
+    dlg.addEventListener('change', () => {
+      const count = dlg.querySelectorAll('input:checked:enabled').length;
+      save.disabled = !count;
+      save.textContent = count ? `保存 ${count} 条记录` : '保存记录';
+    });
     dlg.querySelector('[data-act="ok"]')?.addEventListener('click', () => {
       const today = Array.from(dlg.querySelectorAll<HTMLInputElement>('input[data-id]:checked'))
         .map((c) => c.dataset.id as string);
@@ -137,7 +138,7 @@ export function openJoinDialog(s: AppState, v: PolicyView, id: string): Promise<
     const options = [
       `<label class="settle-row"><input type="radio" name="parent" value="" checked /><span>独立根</span></label>`,
       ...cand.map((n) =>
-        `<label class="settle-row"><input type="radio" name="parent" value="${n.id}" /><span>挂在 ${esc2(s.policies[n.id]?.name ?? n.id)} 之下</span></label>`),
+        `<label class="settle-row"><input type="radio" name="parent" value="${esc2(n.id)}" /><span>挂在 ${esc2(s.policies[n.id]?.name ?? n.id)} 之下</span></label>`),
     ].join('');
     const dlg = el(`
       <dialog>
@@ -165,28 +166,23 @@ export function openJoinDialog(s: AppState, v: PolicyView, id: string): Promise<
 export function openCollapseConfirm(s: AppState, v: PolicyView, id: string): Promise<{ kind: 'fail' | 'structural' } | null> {
   return new Promise((resolve) => {
     const list = collapseList(v, id);
-    const names = list.map((pid) => `【${s.policies[pid]?.name ?? pid}】`).join('、');
-    const lv = s.policies[id]?.level ?? 1;
-    const failHint = lv > 1
-      ? `当前 lv.${lv} → <b>自动清级回 lv.1（原始版）、留在树上</b>，定义恢复 lv.1 文本（若有记录）`
-      : `已是原始版（lv.1）→ <b>熄灭下树</b>${list.length > 1 ? '，子孙连坐' : ''}，内化天数保留`;
-    const structHint = lv > 1
-      ? `清级回 lv.1 + 熄灭下树（重上从原始版开始）`
-      : `熄灭下树${list.length > 1 ? '，子孙连坐' : ''}，内化天数保留`;
+    const def = s.policies[id];
+    const upgraded = def.level > 1;
+    const scope = list.length > 1 ? `本条和 ${list.length - 1} 条下级一起回到手牌。` : '本条回到手牌。';
+    const warning = upgraded && !baseRequirement(s, id)
+      ? '缺少原始要求快照，清级后需手动核对并编辑要求。' : '';
     const dlg = el(`
-      <dialog>
-        <h3>熄灭裁决 · ${esc2(s.policies[id]?.name ?? id)}</h3>
-        <div class="hint">涉及节点：${esc2(names)}${list.length > 1 ? '（子孙连坐）' : ''}<br><br>
-        <b>判失败</b>（违例/破约，v1.11 确定性处置）：${failHint}<br>
-        <b>结构性下树</b>（重设计/退役）：${structHint}<br><br>
-        也可先裁决这次违例是否其实"判允许"（记判例，不熄灭）。</div>
+      <dialog class="policy-decision">
+        <h3>${esc2(def.name)} · Lv.${def.level}</h3>
+        <div class="hint">${upgraded ? '' : '两种处理的结果相同。'+scope}两种处理都保留内化进度。</div>
+        ${list.length > 1 ? '<p>下树时受影响的下级 · '+esc2(list.slice(1).map(pid => s.policies[pid].name).join('、'))+'</p>' : ''}
+        ${warning ? '<p>'+warning+'</p>' : ''}
         <div class="dlg-actions">
-          <button class="danger" data-act="fail">判失败（v1.11 处置）</button>
-          <button class="danger" data-act="struct">结构性下树</button>
-          <button class="cancel" data-act="cancel">再想想</button>
+          <button class="danger" data-act="fail"><b>判失败</b><small>违反执行要求。${upgraded ? '本条回到 Lv.1，留在树上，下级不受影响。' : ''}</small></button>
+          <button data-act="struct"><b>主动撤下</b><small>调整或退役，不算违例。${upgraded ? '本条回到 Lv.1。'+scope : ''}</small></button>
+          <button class="cancel" data-act="cancel" autofocus>取消</button>
         </div>
       </dialog>`);
-
     const finish = wireLifecycle<{ kind: 'fail' | 'structural' } | null>(dlg, resolve);
     dlg.querySelector('[data-act="fail"]')?.addEventListener('click', () => finish({ kind: 'fail' }));
     dlg.querySelector('[data-act="struct"]')?.addEventListener('click', () => finish({ kind: 'structural' }));
@@ -195,55 +191,53 @@ export function openCollapseConfirm(s: AppState, v: PolicyView, id: string): Pro
   });
 }
 
-/** 详情弹窗＝该国策的唯一驾驶舱：陈列信息 + 全部动作（编辑/升级/修正 + 按状态显示上树或熄灭）。
- *  resolve：用户请求的后续动作，由 main 继续处理 */
-export function openPolicyDetail(s: AppState, id: string): Promise<'edit' | 'upgrade' | 'amend' | 'join' | 'collapse' | null> {
-  return new Promise((resolve) => {
-    const def = s.policies[id];
-    if (!def) return resolve(null);
-    const v = policyView(s);
-    const n = v.nodes[id];
-    const upgrades = s.events
-      .filter((e) => e.type === 'policy_upgrade' && e.policyId === id)
-      .map((e) => `<div class="row"><span class="t">${new Date(e.ts).toLocaleDateString()}</span><span>→ lv.${e.newLevel}${e.note ? ` · ${esc2(e.note)}` : ''}</span></div>`)
-      .join('');
-    const amends = (def.amendments ?? [])
-      .map((a) => `<div class="row"><span class="t">${new Date(a.date).toLocaleDateString()}</span><span>${esc2(a.text)}</span></div>`)
-      .join('');
-    const kindLabel: Record<string, string> = { passive: '被动型', semi: '半被动型', active: '主动型' };
+export type PolicyAction = 'edit' | 'upgrade' | 'amend' | 'join' | 'collapse' | 'unfreeze';
 
-    const lifeAction = !n?.alive
-      ? '<button data-act="join">上树</button>'
-      : n.frozenSince === null ? '<button class="danger" data-act="collapse">熄灭</button>' : '';
+/** 桌面侧栏和窄屏弹窗共用同一份定义、记录及操作。 */
+export function policyDetail(s: AppState, v: PolicyView, id: string): string {
+  const def = s.policies[id], n = v.nodes[id];
+  const progress = policyProgress(def, n.daysTotal);
+  const position = !n.alive ? '手牌' : n.parent ? '上级 · '+s.policies[n.parent].name : '独立根';
+  const lower = collapseList(v, id).slice(1);
+  const upgrades = s.events.filter(e => e.type === 'policy_upgrade' && e.policyId === id)
+    .map(e => `<div class="row"><span class="t">${new Date(e.ts).toLocaleDateString()}</span><span>Lv.${e.newLevel}${e.note ? ' · '+esc2(e.note) : ''}</span></div>`).join('');
+  const amends = (def.amendments ?? []).map(a =>
+    `<div class="row"><span class="t">${new Date(a.date).toLocaleDateString()}</span><span>${esc2(a.text)}</span></div>`).join('');
+  const lifeAction = !n.alive ? '<button data-act="join">上树</button>'
+    : n.frozenSince !== null ? '<button data-act="unfreeze">启封</button>'
+    : '<button class="danger" data-act="collapse">处理违例或撤下</button>';
+  return `<div class="detail-title"><span>${esc2(id)}　Lv.${def.level}</span>
+      <button data-act="cancel" aria-label="关闭详情">×</button></div>
+    <h3>${esc2(def.name)}</h3>
+    <div class="hint">${kindNames[def.kind]}型 · ${esc2(position)} · 建于 ${new Date(def.createdAt).toLocaleDateString()}</div>
+    <div class="detail-block"><b>执行要求</b><p class="requirement">${esc2(def.requirement)}</p></div>
+    ${def.detail?.trim() ? '<div class="detail-deco" aria-label="备注">'+renderDetail(def.detail)+'</div>' : ''}
+    ${amends ? '<div class="detail-block"><b>修正条款</b>'+amends+'</div>' : ''}
+    <div class="detail-block progress"><span>${esc2(progress.label)}</span><strong>${esc2(progress.text)}</strong></div>
+    ${n.alive ? '<div class="detail-block"><b>连坐范围 · 下级 '+lower.length+' 条</b><p>'+ (lower.length ? esc2(lower.map(pid => s.policies[pid].name).join('、')) : '没有下级国策')+'</p></div>' : ''}
+    ${n.frozenSince !== null ? '<p class="hint">封舱 · '+esc2(n.frozenReason || '暂停结算')+'</p>' : ''}
+    ${upgrades ? '<details class="detail-block"><summary>等级变更</summary>'+upgrades+'</details>' : ''}
+    <div class="policy-actions">
+      <button data-act="edit">编辑定义</button><button data-act="upgrade">升级</button>
+      <button data-act="amend">追加修正条款</button>${lifeAction}
+    </div>`;
+}
 
-    const dlg = el(`
-      <dialog>
-        <h3>${esc2(def.name)} · lv.${def.level}</h3>
-        <div class="hint">${kindLabel[def.kind]} · ${n?.daysTotal ?? 0} ${unitLabel(def)} · ${n?.alive ? (n.parent ? '树上（有父）' : '树上（独立根）') : '手牌'} · 建于 ${new Date(def.createdAt).toLocaleDateString()}</div>
-        <div class="detail-block"><b>要求</b><br>${esc2(def.requirement)}</div>
-        ${def.detail ? `<div class="detail-block detail-deco">${renderDetail(def.detail)}</div>` : ''}
-        ${amends ? `<div class="detail-block"><b>修正条款</b>（判例提炼，仅显示修正）<br>${amends}</div>` : ''}
-        ${upgrades ? `<div class="detail-block"><b>升级史</b><br>${upgrades}</div>` : ''}
-        <div class="dlg-actions">
-          <button data-act="edit">编辑定义</button>
-          <button data-act="upgrade">升级 lv</button>
-          <button data-act="amend">追加修正条款</button>
-          ${lifeAction}
-          <button class="cancel" data-act="cancel">关闭</button>
-        </div>
-      </dialog>`);
-
-    const finish = wireLifecycle<'edit' | 'upgrade' | 'amend' | 'join' | 'collapse' | null>(dlg, resolve);
-    dlg.querySelector('[data-act="edit"]')?.addEventListener('click', () => finish('edit'));
-    dlg.querySelector('[data-act="upgrade"]')?.addEventListener('click', () => finish('upgrade'));
-    dlg.querySelector('[data-act="amend"]')?.addEventListener('click', () => finish('amend'));
-    dlg.querySelector('[data-act="join"]')?.addEventListener('click', () => finish('join'));
-    dlg.querySelector('[data-act="collapse"]')?.addEventListener('click', () => finish('collapse'));
-    dlg.querySelector('[data-act="cancel"]')?.addEventListener('click', () => finish(null));
-    show(dlg);
+export function bindPolicyDetail(panel: HTMLElement, finish: (action: PolicyAction | null) => void) {
+  panel.querySelectorAll<HTMLButtonElement>('[data-act]').forEach(button => {
+    const action = button.dataset.act as PolicyAction | 'cancel';
+    button.onclick = () => finish(action === 'cancel' ? null : action);
   });
 }
 
+export function openPolicyDetail(s: AppState, id: string): Promise<PolicyAction | null> {
+  return new Promise(resolve => {
+    if (!s.policies[id]) return resolve(null);
+    const dlg = el(`<dialog class="policy-detail" aria-label="国策详情">${policyDetail(s,policyView(s),id)}</dialog>`);
+    bindPolicyDetail(dlg, wireLifecycle<PolicyAction | null>(dlg, resolve));
+    show(dlg);
+  });
+}
 /** 编辑定义：改名/类型/要求/要点/装饰（不改 lv、修正史、创建时间）。
  *  升级与修正走各自入口（凭据留痕）；定义文本的笔误修订直接生效。resolve：更新字段或 null */
 export function openEditPolicyDialog(s: AppState, id: string): Promise<Partial<PolicyDef> | null> {
@@ -261,10 +255,10 @@ export function openEditPolicyDialog(s: AppState, id: string): Promise<Partial<P
             <option value="semi"${opt('semi')}>半被动型（锚定必然事件）</option>
             <option value="active"${opt('active')}>主动型（to-do 式，慎用）</option>
           </select>
-          <input id="ep-unit" value="${esc2(def.unit ?? '')}" maxlength="6" placeholder="凭证单位（可选，缺省按类型）" />
-          <textarea id="ep-req" placeholder="要求全文">${esc2(def.requirement)}</textarea>
-          <input id="ep-brief" value="${esc2(def.brief ?? '')}" maxlength="60" placeholder="卡片要点（可选）" />
-          <textarea id="ep-detail" placeholder="详情装饰（可选）">${esc2(def.detail ?? '')}</textarea>
+          <label>简略说明（选填）<input id="ep-brief" value="${esc2(def.brief ?? '')}" maxlength="60" placeholder="显示在卡片上，最多 60 字" /></label>
+          <label>执行要求<textarea id="ep-req">${esc2(def.requirement)}</textarea></label>
+          <label>备注（选填）<textarea id="ep-detail" placeholder="只在详情中显示，支持换行和图片链接">${esc2(def.detail ?? '')}</textarea></label>
+          <label>凭证单位（选填）<input id="ep-unit" value="${esc2(def.unit ?? '')}" maxlength="6" placeholder="如天、晚、次" /></label>
         </div>
         <div class="dlg-actions">
           <button data-act="ok">保存</button>
@@ -355,7 +349,7 @@ export function openFreezeDialog(s: AppState, v: PolicyView): Promise<{ ids: str
   return new Promise((resolve) => {
     const cand = Object.keys(v.nodes).filter((id) => v.nodes[id].alive && v.nodes[id].frozenSince === null);
     const rows = cand.map((id) => `<label class="settle-row">
-      <input type="checkbox" data-fid="${id}" />
+      <input type="checkbox" data-fid="${esc2(id)}" />
       <span>${esc2(s.policies[id]?.name ?? id)}</span>
     </label>`).join('');
     const dlg = el(`
@@ -411,10 +405,6 @@ export function openUnfreezeConfirm(s: AppState, v: PolicyView, id: string): Pro
 }
 
 // ── 工具 ──
-function esc2(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
 /** 装饰字段的安全渲染：图片 URL 转 <img>，其余转义后保留换行 */
 function renderDetail(text: string): string {
   return esc2(text)

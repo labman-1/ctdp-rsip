@@ -4,7 +4,7 @@
 import { load, append, normalizeState, persist, loadUiChain, saveUiChain, addPolicy, updatePolicy, addChain, updateChainName } from './state';
 import { bookingState } from './logic/chain';
 import { policyView, canJoin, canFreeze, canUnfreeze, baseRequirement } from './logic/policy';
-import { canBackfillYesterday, backfillTs, todayScore } from './logic/score';
+import { canBackfillYesterday, backfillTs, backfillWindowOpen, todayScore } from './logic/score';
 import { dayKey } from './logic/day';
 import { render } from './ui/render';
 import { renderPolicy } from './ui/renderPolicy';
@@ -13,12 +13,13 @@ import { toggle as toggleChainDrop, close as closeChainDrop } from './ui/chainDr
 import {
   openNewPolicyDialog, openSettleDialog, openJoinDialog,
   openCollapseConfirm, openPolicyDetail, openUpgradeDialog, openAmendDialog, openEditPolicyDialog,
-  openFreezeDialog, openUnfreezeConfirm,
+  openFreezeDialog, openUnfreezeConfirm, type PolicyAction,
 } from './ui/policyDialogs';
 import { startClock } from './ui/clock';
 import { setupPwa } from './pwa';
 import type { AppState, ChainEvent } from './types';
 import './style.css';
+import './ui/policy.css';
 
 const root = document.getElementById('app') as HTMLElement;
 let S: AppState;
@@ -249,19 +250,26 @@ const policyHandlers = {
     if (def) await saveChange(addPolicy(S, def));
   },
   onSettle: async () => {
+    const day = dayKey(Date.now());
     const r = await openSettleDialog(S);
     if (!r) return;
+    const ts = Date.now();
+    if (dayKey(ts) !== day || (r.yesterday.length && !backfillWindowOpen(ts))) {
+      alert('日期或补录窗口已变化，本次未保存，请重新核对。');
+      rerender();
+      return;
+    }
     // 与当前 doneToday 对比：补记新增的 done（不支持撤销当日 done——如实记录）；
     // 补昨晚部分打昨日 23:30（日界归属正确，今日结算位不受影响）；
     // 舱内执行照记 done（计天，与手牌期执行计入原则一致，兼作启封门槛）
-    const v = policyView(S);
+    const v = policyView(S, ts);
     const news = [
       ...r.today.filter((id) => !v.nodes[id]?.doneToday),
       ...r.frozen.filter((id) => !v.nodes[id]?.doneToday),
     ];
     const evs = [
-      ...news.map((id) => ({ ts: Date.now(), type: 'policy_done' as const, policyId: id })),
-      ...r.yesterday.map((id) => ({ ts: backfillTs(Date.now()), type: 'policy_done' as const, policyId: id })),
+      ...news.map((id) => ({ ts, type: 'policy_done' as const, policyId: id })),
+      ...r.yesterday.map((id) => ({ ts: backfillTs(ts), type: 'policy_done' as const, policyId: id })),
     ];
     if (evs.length > 0) await commit(...evs);
   },
@@ -325,12 +333,14 @@ const policyHandlers = {
       commit({ ts: Date.now(), type: 'policy_unfreeze', policyId: id });
     }
   },
-  onDetail: async (id: string) => {
-    if (!id) return;
-    const action = await openPolicyDetail(S, id);
+  onDetail: async (id: string, requested?: PolicyAction) => {
+    if (!id || !S.policies[id]) return;
+    const action = requested ?? await openPolicyDetail(S, id);
     if (action === 'edit') {
       const patch = await openEditPolicyDialog(S, id);
       if (patch) await saveChange(updatePolicy(S, id, patch));
+    } else if (action === 'unfreeze') {
+      void policyHandlers.onUnfreeze(id);
     } else if (action === 'join') {
       void policyHandlers.onJoin(id);
     } else if (action === 'collapse') {

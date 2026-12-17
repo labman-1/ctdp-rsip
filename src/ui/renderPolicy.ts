@@ -1,9 +1,7 @@
-// 国策视图：状态条（每晚巡逻的一行总账）+ 森林组框（连坐域=框）+ 手牌库 + 底部 tab。
-// 卡片为纯陈列（整卡可点进详情，动作全部收进详情弹窗）——工具职能由状态条与结算弹窗承担。
-
 import type { AppState } from '../types';
-import { policyView, canUnfreeze, unitLabel, type PolicyView } from '../logic/policy';
-
+import { policyView, canUnfreeze, type PolicyView } from '../logic/policy';
+import { bindPolicyDetail, policyDetail, type PolicyAction } from './policyDialogs';
+import { escapePolicyText as esc, kindNames, policyProgress } from './policyPresentation';
 export interface PolicyHandlers {
   onSwitchTab(tab: 'chain' | 'policy'): void;
   onNewPolicy(): void;
@@ -12,53 +10,37 @@ export interface PolicyHandlers {
   onCollapse(id: string): void;
   onFreeze(): void;
   onUnfreeze(id: string): void;
-  onDetail(id: string): void;
+  onDetail(id: string, action?: PolicyAction): void;
 }
 
-const KIND_LABEL: Record<string, string> = { passive: '被动', semi: '半被动', active: '主动' };
-
-function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-/** 卡片：纯陈列两行制（名+徽标 / 简略版），整卡可点进详情 */
 function cardRow(s: AppState, v: PolicyView, id: string): string {
-  const def = s.policies[id];
-  const n = v.nodes[id];
-  if (!def || !n) return '';
-  return `
-    <div class="policy-card${n.alive ? '' : ' inhand'}" data-detail="${id}">
-      <div class="policy-main">
-        <span class="policy-name">${esc(def.name)}</span>
-        <span class="policy-tags">
-          <span class="tag kind-${def.kind}">${KIND_LABEL[def.kind]}</span>
-          <span class="tag">lv.${def.level}</span>
-          <span class="tag">${n.daysTotal}${unitLabel(def)}</span>
-          ${n.frozenSince !== null
-            ? '<span class="tag">舱内</span>'
-            : n.alive
-              ? (def.kind === 'passive'
-                  ? '<span class="tag kind-passive">在岗</span>'
-                  : n.doneToday ? '<span class="tag done">今日✓</span>' : '<span class="tag todo">今日未结算</span>')
-              : ''}
-        </span>
-      </div>
-      ${def.brief ? `<div class="policy-brief">${esc(def.brief)}</div>` : ''}
-    </div>`;
+  const def = s.policies[id], n = v.nodes[id];
+  const progress = policyProgress(def, n.daysTotal);
+  const status = n.frozenSince !== null ? '舱内' : !n.alive ? '手牌'
+    : def.kind === 'passive' ? '在岗' : n.doneToday ? '已记' : '未记';
+  return `<button class="policy-card${n.alive ? '' : ' inhand'}" data-detail="${esc(id)}" aria-expanded="false">
+    <span class="policy-main">
+      <span class="policy-name"><i aria-hidden="true"></i>${esc(def.name)}</span>
+      <span class="policy-meta" title="${kindNames[def.kind]}型 · ${esc(progress.label)}">
+        Lv.${def.level} · ${esc(progress.text)} <span class="${status === '已记' ? 'done' : ''}">${status}</span>
+      </span>
+    </span>
+    ${def.brief ? '<span class="policy-brief">'+esc(def.brief)+'</span>' : ''}
+  </button>`;
 }
 
-/** 子树：节点卡片 + 子树容器（嵌套缩进+淡树线为框内辅线） */
-function subtreeOf(s: AppState, v: PolicyView, id: string): string {
-  const kids = v.nodes[id]?.children ?? [];
-  const inner = kids.map((c) => subtreeOf(s, v, c)).join('');
-  return cardRow(s, v, id) + (kids.length ? `<div class="tree-branch">${inner}</div>` : '');
-}
-
-/** 森林：每个独立根一组框（框=连坐域） */
+// 每棵子树占用与叶子数相同的列，宽树只在图内横向滚动。
 function treeOf(s: AppState, v: PolicyView): string {
-  return v.roots.map((r) => `<div class="tree-root">${subtreeOf(s, v, r)}</div>`).join('');
+  function branch(id: string): { html: string; width: number } {
+    const kids = v.nodes[id].children.map(branch);
+    const width = kids.reduce((sum, k) => sum + k.width, 0) || 1;
+    const children = kids.length ? '<div class="subtrees">'+kids.map(k => k.html).join('')+'</div>' : '';
+    return { width, html: `<div class="subtree" style="--leaves:${width}">${cardRow(s,v,id)}${children}</div>` };
+  }
+  const roots = v.roots.map(branch);
+  const columns = Math.max(1, Math.min(3, roots.reduce((n, r) => n + r.width, 0)), ...roots.map(r => r.width));
+  return `<div class="forest" style="--columns:${columns}">${roots.map(r => r.html).join('')}</div>`;
 }
-
 export function renderPolicy(root: HTMLElement, s: AppState, h: PolicyHandlers, tab: 'chain' | 'policy'): void {
   if (tab !== 'policy') return; // main 负责分发，此处只渲染国策 tab
   const v = policyView(s);
@@ -80,7 +62,7 @@ export function renderPolicy(root: HTMLElement, s: AppState, h: PolicyHandlers, 
       const state = n.kind === 'passive' ? '启封即在岗' : (n.doneToday ? '今日凭证✓' : '需当日凭证');
       return `<div class="fz-row">
         <span>${esc(s.policies[id]?.name ?? id)} · ${state}</span>
-        <button class="mini${ok ? '' : ' dim'}" data-unfreeze="${id}">启封</button>
+        <button class="mini${ok ? '' : ' dim'}" data-unfreeze="${esc(id)}">启封</button>
       </div>`;
     }).join('');
     return `
@@ -92,14 +74,14 @@ export function renderPolicy(root: HTMLElement, s: AppState, h: PolicyHandlers, 
   })() : '';
 
   root.innerHTML = `
-    <div class="topbar">
-      <span>国策 · RSIP</span>
-      <span class="topbar-right">
-        <button id="btn-new-policy" class="mini" title="新建国策（入手牌）">＋国策</button>
-        <button id="btn-freeze" class="mini" title="封舱（水密隔舱，可一次封多条）">封舱</button>
-      </span>
-    </div>
-
+    <section class="policy-page">
+      <header class="policy-header">
+        <div><span>RSIP</span><h1>国策树</h1></div>
+        <button id="btn-freeze">封舱</button>
+        <button id="btn-new-policy">＋ 新建国策</button>
+      </header>
+      <div class="policy-layout">
+      <div class="policy-board">
     <div class="status-strip">
       <span class="stat">在树 <b>${alive.length}</b></span>
       <span class="stat">战线 <b>${v.roots.length}</b></span>
@@ -107,21 +89,20 @@ export function renderPolicy(root: HTMLElement, s: AppState, h: PolicyHandlers, 
         今日 <b>${doneToday.length}/${dueToday.length}</b>${allDone ? ' ✓' : ''}
       </button>
       <span class="stat${v.freezeOverdue.length > 0 ? ' stat-warn' : ''}">舱 <b>${v.frozen.length}</b>${v.freezeOverdue.length > 0 ? ' 已逾期' : ''}</span>
-      <button id="btn-settle" class="primary" style="margin-left:auto">今日结算</button>
+      <button id="btn-settle" class="primary">今日结算</button>
     </div>
 
     ${fzBlock}
 
-    <div class="policy-section">
-      <div class="section-title">在树（${alive.length} 节点 · ${v.roots.length} 根）</div>
-      ${v.roots.length ? treeOf(s, v) : '<div class="empty">（树为空 — 国策先入手牌，当日执行成功后方可上树）</div>'}
+    ${v.roots.length ? treeOf(s, v) : '<div class="empty">暂无在树国策。新建国策后，从手牌中选择上树。</div>'}
+    <h2>手牌　${v.hand.length}</h2>
+    <div class="policy-hand">
+      ${v.hand.length ? v.hand.map(id => cardRow(s, v, id)).join('') : '<div class="empty">暂无手牌</div>'}
     </div>
-
-    <div class="policy-section">
-      <div class="section-title">手牌（${v.hand.length}）</div>
-      ${v.hand.length ? v.hand.map((id) => cardRow(s, v, id)).join('') : '<div class="empty">（无手牌）</div>'}
     </div>
-
+    <aside class="policy-detail" aria-label="国策详情" hidden></aside>
+    </div>
+    </section>
     <div class="footer">
       <span class="weekavg"><span class="ver">v${__APP_VERSION__}</span></span>
       <span></span>
@@ -139,6 +120,36 @@ export function renderPolicy(root: HTMLElement, s: AppState, h: PolicyHandlers, 
   root.querySelector('#btn-new-policy')?.addEventListener('click', () => h.onNewPolicy());
   root.querySelectorAll<HTMLButtonElement>('[data-unfreeze]').forEach((b) =>
     b.addEventListener('click', (e) => { e.stopPropagation(); h.onUnfreeze(b.dataset.unfreeze ?? ''); }));
-  root.querySelectorAll<HTMLElement>('[data-detail]').forEach((el) =>
-    el.addEventListener('click', () => h.onDetail(el.dataset.detail ?? '')));
+  const page = root.querySelector<HTMLElement>('.policy-page')!;
+  const panel = page.querySelector<HTMLElement>('aside')!;
+  let selected: HTMLButtonElement | null = null;
+  function dismiss() {
+    panel.hidden = true;
+    panel.replaceChildren();
+    selected?.setAttribute('aria-expanded', 'false');
+    selected?.focus({ preventScroll: true });
+    selected = null;
+  }
+  page.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && selected) dismiss();
+  });
+  page.querySelectorAll<HTMLButtonElement>('[data-detail]').forEach(card => {
+    card.onclick = () => {
+      const id = card.dataset.detail!;
+      if (selected === card) return dismiss();
+      if (matchMedia('(max-width:930px)').matches) {
+        if (selected) dismiss();
+        h.onDetail(id);
+        return;
+      }
+      selected?.setAttribute('aria-expanded', 'false');
+      selected = card;
+      card.setAttribute('aria-expanded', 'true');
+      panel.innerHTML = policyDetail(s, v, id);
+      panel.hidden = false;
+      panel.scrollTop = 0;
+      bindPolicyDetail(panel, action => action ? h.onDetail(id,action) : dismiss());
+      panel.querySelector<HTMLButtonElement>('[data-act="cancel"]')!.focus({ preventScroll: true });
+    };
+  });
 }
